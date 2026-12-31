@@ -1,31 +1,33 @@
-# LockAway 安装与使用指南
+English | [简体中文](installation.zh-CN.md)
 
-本文档介绍 LockAway 的宿主机环境准备、编译/获取二进制、拉取与烘焙镜像、Windows 常驻服务部署、网络访问控制、MCP / Go SDK 接入以及测试方式。
+# LockAway Installation & Usage Guide
+
+This guide covers host prerequisites, building or downloading the binary, pulling and baking Windows container images, deploying the persistent Windows Service, configuring network policies, integrating with MCP / Go SDK, and running tests.
 
 ---
 
-## 1. 环境要求
+## 1. Prerequisites
 
-1. **操作系统**：Windows Server 2019 / 2022 / 2025，或 Windows 10 / 11 Pro / Enterprise（x64 / arm64）。
-2. **开启 Windows 原生容器特性**（以管理员身份在 PowerShell 中执行，重启后生效）：
+1. **Operating System**: Windows Server 2019 / 2022 / 2025, or Windows 10 / 11 Pro / Enterprise (x64 / arm64).
+2. **Enable Windows Container Features** (run in an elevated Administrator PowerShell, then reboot):
 
    ```powershell
-   # 启用 Process 隔离所需特性
+   # Required for Process isolation
    Enable-WindowsOptionalFeature -Online -FeatureName Containers -All
 
-   # 若需同时使用 Hyper-V 隔离，请启用 Hyper-V 特性
+   # Also required for Hyper-V isolation
    Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
    ```
 
-3. **获取或编译二进制**：
-   - 从 GitHub Releases 下载对应架构的 `lockaway-windows-amd64.exe`（或 `arm64`），重命名为 `lockaway.exe`；
-   - 或本地从源码编译（需要 Go 1.24+）：
+3. **Download or Build the Binary**:
+   - Download `lockaway-windows-amd64.exe` (or `arm64`) from GitHub Releases and rename it to `lockaway.exe`;
+   - Or build from source (requires Go 1.24+):
 
    ```powershell
    go build -trimpath "-ldflags=-s -w" -o lockaway.exe ./cmd/lockaway
    ```
 
-4. **检查宿主机就绪状态**：
+4. **Check Host Readiness**:
 
    ```powershell
    .\lockaway.exe doctor
@@ -33,138 +35,138 @@
 
 ---
 
-## 2. 拉取基础镜像与烘焙开发工具
+## 2. Pull Base Image & Bake Dev Tools
 
-### 2.1 下载并解压 `servercore` 基础镜像
+### 2.1 Pull and Unpack a `servercore` Base Image
 
-镜像层默认缓存在 `.lockaway/` 下（可在多容器间共享只读基础层）。不传 `--image` 时，LockAway 会根据当前宿主机 Windows 版本和隔离模式自动选择兼容的最新 `servercore` 基础镜像：
+Unpacked layers are cached under `.lockaway/` by default and shared read-only across containers. When `--image` is omitted, LockAway automatically selects the latest officially compatible `servercore` image for your Windows OS build and isolation mode:
 
 ```powershell
-# 自动按当前 Windows 版本与隔离级别选择并拉取基础镜像
+# Auto-select and pull a compatible base image for this Windows host
 .\lockaway.exe pull
 
-# 也可显式指定隔离模式或镜像
+# Or explicitly specify an isolation mode or image reference
 .\lockaway.exe pull --isolation hyperv
 .\lockaway.exe pull --image mcr.microsoft.com/windows/servercore:ltsc2022
 ```
 
-### 2.2 烘焙单层开发工具镜像（可选但推荐）
+### 2.2 Bake a Single-Layer Dev Tools Image (Optional, Recommended)
 
-基于原生 `ociwclayer.ExportLayerToTar` 将开发工具固化为**单个可复用只读工具层**（支持 CimFS 的宿主机自动同时生成 Forked CimFS 层供 Process + UnionFS 极速挂载，重新烘焙后自动回收旧层）：
+Using native `ociwclayer.ExportLayerToTar`, LockAway bakes selected development tools into a **single reusable read-only tool layer** (automatically generating a Forked CimFS layer on CimFS-capable hosts for ultra-fast Process + UnionFS mounts, and pruning unused legacy layers after re-baking):
 
 ```powershell
-# 查看内置开发工具配方（python、node、dotnet、git、go、pwsh、java、msvc、rust）
+# List built-in tool recipes (python, node, dotnet, git, go, pwsh, java, msvc, rust)
 .\lockaway.exe tools
 
-# 烘焙常用开发工具（python 含 uv，node 含 pnpm，git 含 Git Bash，java 含 OpenJDK 21 + Maven）
+# Bake common dev tools (python includes uv, node includes pnpm, git includes Git Bash, java includes OpenJDK 21 + Maven)
 .\lockaway.exe bake --name lockaway/servercore-dev:latest --tools python,node,dotnet,git,go,pwsh,java
 
-# 如需 C/C++ 原生扩展与 Rust 工具链，可追加 msvc,rust：
+# Include MSVC Build Tools and Rust toolchain for native extensions:
 .\lockaway.exe bake --name lockaway/servercore-dev:latest --tools python,node,dotnet,git,go,pwsh,java,msvc,rust --force
 ```
 
-本地存在兼容的 `lockaway/servercore-dev:latest` 时，`serve` / `mcp` / `run` 会自动将其作为默认镜像。也可通过 HTTP API（`POST /api/v1/images/bake`）、Go SDK（`client.BakeImage`）或 MCP 工具（`image_bake`）触发，并支持附加自定义 `setup_script`。
+When a compatible `lockaway/servercore-dev:latest` image is cached locally, `serve`, `mcp`, and `run` use it automatically as the default image. Baking can also be triggered via HTTP API (`POST /api/v1/images/bake`), Go SDK (`client.BakeImage`), or MCP (`image_bake`), with an optional custom PowerShell `setup_script`.
 
 ---
 
-## 3. 部署与启动方式
+## 3. Deployment & Usage Modes
 
-### 方式 A（推荐）：Windows 常驻服务模式（日常免管理员调用）
+### Option A (Recommended): Persistent Windows Service Mode (Non-Admin Daily Use)
 
-Windows HCS API 要求服务进程具备管理员/系统权限。通过一次性安装为 Windows Service，后续日常 CLI、MCP 客户端与 Go SDK 会自动经由受内核 DACL 保护的本地命名管道（`\\.\pipe\lockaway`）连接服务，**全程无需管理员权限**：
+Windows HCS APIs require Administrator / `LocalSystem` privileges. Installing LockAway once as a Windows Service lets all daily CLI, MCP, and Go SDK invocations automatically connect over a kernel DACL-protected local Named Pipe (`\\.\pipe\lockaway`) **without Administrator privileges**:
 
 ```powershell
-# 1. 仅需在管理员终端安装一次（默认开机自启、开启命名管道与 service.log 自动轮转）
+# 1. Install and start once from an elevated Administrator shell (auto-start on boot, Named Pipe + rotating service.log)
 .\lockaway.exe service install --isolation process --warm-pool 1
 
-# 推荐安全加固：关闭 TCP 端口，仅开放受内核 DACL 保护的命名管道，并限制可挂载的宿主机根目录
+# Recommended hardening: disable TCP, serve exclusively over the DACL-protected Named Pipe, and restrict allowed host roots
 .\lockaway.exe service install --addr none --allowed-host-roots "D:\Code,D:\Work" --isolation process --warm-pool 1
 
-# 也可通过 YAML 配置文件统一管理所有服务端选项
+# Or load all server settings from a YAML config file
 .\lockaway.exe service install --config lockaway.yaml
 
-# 2. 日常运维（状态查询无需管理员权限；启停/卸载需管理员权限）
+# 2. Service management (status works without Admin; start/stop/restart/uninstall require Admin)
 .\lockaway.exe service status
 .\lockaway.exe service restart
 .\lockaway.exe service stop
 .\lockaway.exe service uninstall
 ```
 
-### 方式 B：前台运行 HTTP API + Streamable HTTP MCP 服务
+### Option B: Foreground HTTP API + Streamable HTTP MCP Server
 
-隔离级别、默认基础镜像、默认 Shell、预热池与默认网络策略均在启动时统一指定：
+Isolation mode, default image, default shell, warm pool, and default network policy are locked at daemon startup:
 
 ```powershell
-# 启动前台服务（支持 --config lockaway.yaml）
+# Run in foreground (also supports --config lockaway.yaml)
 .\lockaway.exe serve --addr 127.0.0.1:8080 --isolation process --warm-pool 1 --mcp=true
 
-# 开启可选常驻 Shell 复用以大幅降低连续 exec 延迟
+# Enable persistent reusable shell sessions globally for low-latency consecutive exec calls
 .\lockaway.exe serve --addr 127.0.0.1:8080 --reuse-shell
 ```
 
-### 方式 C：日常 CLI 运维命令
+### Option C: Everyday CLI Operations
 
-安装常驻服务后，以下所有命令均可直接在普通（非管理员）终端执行：
+Once the Windows Service is running, all of the following commands work directly from a regular (non-Administrator) shell:
 
 ```powershell
-# 单次即用即毁执行
+# One-shot ephemeral execution
 .\lockaway.exe run "python --version; uv --version; node --version; pnpm --version"
 .\lockaway.exe run --isolation hyperv --shell gitbash "uname -a && ls -la"
 
-# 创建持久化环境（支持声明式 YAML：lockaway create -f sandbox.yaml）
+# Create a persistent environment (also supports declarative YAML: lockaway create -f sandbox.yaml)
 .\lockaway.exe create --name devbox --mount "D:\Code:C:\Code:ro"
 
-# 列出环境、查看详情与实时资源统计
+# List environments, inspect metadata, and view live resource stats
 .\lockaway.exe ps
 .\lockaway.exe inspect devbox --stats
 .\lockaway.exe stats devbox
 
-# 实时流式执行命令（支持 --reuse-shell 复用常驻 Shell）
+# Stream command output in real time (with optional --reuse-shell)
 .\lockaway.exe exec devbox "go version"
 .\lockaway.exe exec --reuse-shell devbox "Get-Location"
 
-# 附加本地交互终端（ConPTY WebSocket）
+# Attach an interactive local terminal (ConPTY over WebSocket)
 .\lockaway.exe attach devbox
 
-# 销毁环境
+# Destroy an environment
 .\lockaway.exe rm devbox
 ```
 
 ---
 
-## 4. 网络访问控制配置
+## 4. Network Access Control
 
-支持在 CLI（`run` / `serve` / `service install` / `mcp`）、YAML 配置、HTTP API、Go SDK 与 MCP 中配置 4 种网络模式：
+LockAway supports 4 network modes across CLI (`run` / `serve` / `service install` / `mcp`), YAML configs, HTTP API, Go SDK, and MCP:
 
-| 模式 | 说明 |
+| Mode | Description |
 | :--- | :--- |
-| `allow_all`（默认） | 允许完全出站访问；可选 `--block-private-net` 阻断 RFC1918 内网与云元数据地址（`169.254.0.0/16`） |
-| `denylist` | 黑名单模式：内置 DNS 拦截器拦截指定域名（支持 `*.example.com`），内核 ACL 拦截指定 CIDR/端口 |
-| `allowlist` | 白名单模式：默认阻断 `0.0.0.0/0` 及外部 53/853 DNS，仅允许经由内置 DNS 拦截器解析命中白名单域名并同步动态放行公网 IP（防 DNS Rebinding、屏蔽 `AAAA`） |
-| `none` | 完全断网，不附加虚拟网卡与网络命名空间 |
+| `allow_all` (default) | Full outbound internet access; optionally add `--block-private-net` to block RFC1918 private subnets and cloud metadata (`169.254.0.0/16`) |
+| `denylist` | Blocklist mode: built-in DNS interceptor blocks listed domains (supports `*.example.com`); kernel ACLs block listed CIDRs/ports |
+| `allowlist` | Allowlist mode: blocks `0.0.0.0/0` and external port 53/853 DNS by default; only domains matching `allow_domains` are resolved via the built-in DNS interceptor and dynamically opened in kernel ACLs (with anti-DNS-rebinding and `AAAA` suppression) |
+| `none` | Completely offline; no virtual NIC or network namespace attached |
 
 ```powershell
-# 1. 允许完全网络访问（默认；可附加 --block-private-net 防内网 SSRF）
+# 1. Full network access (default; optionally add --block-private-net for SSRF protection)
 .\lockaway.exe run "curl.exe -sI https://example.com"
 .\lockaway.exe run --block-private-net "curl.exe -sI https://example.com"
 
-# 2. 完全断网
+# 2. Completely offline
 .\lockaway.exe run --net-mode none "Test-NetConnection 1.1.1.1 -Port 443"
 
-# 3. 黑名单模式
+# 3. Denylist mode
 .\lockaway.exe run --net-mode denylist --deny-domains "*.example.com,bad.org" --block-private-net "nslookup example.com"
 
-# 4. 白名单模式（仅放行指定域名与 443 端口）
+# 4. Allowlist mode (only allow specific domains on TCP/UDP 443)
 .\lockaway.exe run --net-mode allowlist --allow-domains "pypi.org,*.pythonhosted.org" --allow-ports 443 --block-private-net "curl.exe -sI https://pypi.org"
 ```
 
 ---
 
-## 5. MCP 与 Go SDK 接入
+## 5. MCP & Go SDK Integration
 
-### 5.1 MCP Stdio 配置（AI 客户端）
+### 5.1 MCP Stdio Configuration (AI Clients)
 
-若已安装常驻 Windows Service，AI 客户端无需管理员权限，`lockaway mcp` 会自动将 Stdio 透明桥接到本地服务：
+When the persistent Windows Service is installed, AI clients do **not** need Administrator privileges — `lockaway mcp` automatically bridges Stdio to the local service:
 
 ```json
 {
@@ -177,18 +179,18 @@ Windows HCS API 要求服务进程具备管理员/系统权限。通过一次性
 }
 ```
 
-也可直接以管理员权限独立运行 Stdio MCP（或接入 Streamable HTTP 端点 `http://127.0.0.1:8080/mcp`），详见 [MCP 工具参考](mcp-tools.md)。
+You can also run `lockaway mcp` standalone as Administrator or connect to Streamable HTTP at `http://127.0.0.1:8080/mcp`. See the [MCP Tools Reference](mcp-tools.md) for all 27 tools.
 
-### 5.2 Go SDK 示例
+### 5.2 Go SDK Example
 
-同时支持 HTTP URL 与 Windows 命名管道（`\\.\pipe\lockaway`）：
+Supports both HTTP URLs and Windows Named Pipes (`\\.\pipe\lockaway`):
 
 ```go
-// 连接本地 HTTP 服务或免管理员连接 Windows 命名管道服务
+// Connect over the non-admin Windows Named Pipe or local HTTP
 client := sdk.NewClient(`\\.\pipe\lockaway`)
-// 或：client := sdk.NewClient("http://127.0.0.1:8080")
+// Or: client := sdk.NewClient("http://127.0.0.1:8080")
 
-// 1. 创建按需保留的独立环境（自动继承服务端镜像、隔离级别与默认网络策略）
+// 1. Create a persistent environment (inherits server default image, isolation, and network policy)
 env, _ := client.CreateEnv(ctx, types.CreateEnvRequest{
     Name:       "build-sandbox",
     Lifecycle:  types.LifecyclePersistent,
@@ -196,14 +198,14 @@ env, _ := client.CreateEnv(ctx, types.CreateEnvRequest{
 })
 defer client.DestroyEnv(ctx, env.ID)
 
-// 2. 在环境中连续执行命令
+// 2. Run commands inside the environment
 res, _ := client.Exec(ctx, env.ID, types.ExecRequest{
     Shell:      types.ShellPowerShell,
     ReuseShell: true,
     Command:    `python --version; uv --version; node --version; pnpm --version`,
 })
 
-// 3. 一次性即用即毁执行
+// 3. One-shot ephemeral execution
 eph, _ := client.RunEphemeral(ctx, types.RunEphemeralRequest{
     Command: `go version`,
 })
@@ -211,13 +213,13 @@ eph, _ := client.RunEphemeral(ctx, types.RunEphemeralRequest{
 
 ---
 
-## 6. 运行测试
+## 6. Running Tests
 
 ```powershell
-# 单元测试（无需下载容器镜像，无需管理员权限）
+# Unit tests (no container images or Administrator privileges required)
 go test -v ./...
 
-# 真实 Windows HCS + servercore 端到端集成测试（需管理员权限，自动在 ./.lockaway 下载镜像）
+# Live Windows HCS + servercore end-to-end integration tests (requires Admin; downloads base image into ./.lockaway)
 $env:LOCKAWAY_INTEGRATION = "1"
 go test -v -timeout 30m ./pkg/runtime -run TestHCSServerCoreIntegration
 ```

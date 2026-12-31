@@ -1,101 +1,103 @@
-# LockAway HTTP API 规范
+English | [简体中文](http-api.zh-CN.md)
 
-本文档定义 `lockaway serve`（及常驻 Windows 服务模式）暴露的全部 HTTP REST API、SSE 流式与 WebSocket 接口（支持监听本地 TCP `http://127.0.0.1:8080` 及受 Windows 内核 DACL 保护的命名管道 `\\.\pipe\lockaway`）。
+# LockAway HTTP API Specification
+
+This document specifies all HTTP REST, Server-Sent Events (SSE), and WebSocket endpoints exposed by `lockaway serve` (and the persistent Windows Service mode), reachable over local TCP (`http://127.0.0.1:8080`) and/or the kernel DACL-protected Windows Named Pipe (`\\.\pipe\lockaway`).
 
 ---
 
-## 1. 通用约定
+## 1. General Conventions
 
-### 1.1 鉴权
+### 1.1 Authentication
 
-- 若服务端启动时指定了 `--token <secret>` 或环境变量 `LOCKAWAY_TOKEN`，除 `GET /health` 外，所有 `/api/*` 与 `/mcp` 请求均须携带请求头：
+- When the server is started with `--token <secret>` or `LOCKAWAY_TOKEN`, every `/api/*` and `/mcp` request (everything except `GET /health`) must include:
   ```http
   Authorization: Bearer <secret>
   ```
-- 鉴权失败返回 `401 Unauthorized`：
+- Authentication failures return `401 Unauthorized`:
   ```json
   {"error": "unauthorized"}
   ```
 
-### 1.2 路径参数约定
+### 1.2 Path Parameters
 
-- `{id}`：支持传入环境 ID（如 `la-46b320cb98c34964`）或创建时指定的自定义 `name`（大小写不敏感）。
-- `{proc_id}`：支持传入进程 ID（如 `proc-a1b2c3d4e5f6`）或启动时指定的进程 `name`。
-- `{port_id}`：支持传入端口转发 ID（如 `pf-a1b2c3d4e5f6`）或容器端口号字符串（如 `8000`）。
+- `{id}`: Accepts either the system-generated environment ID (e.g. `la-46b320cb98c34964`) or the custom `name` assigned at creation (case-insensitive).
+- `{proc_id}`: Accepts either the process ID (e.g. `proc-a1b2c3d4e5f6`) or the process `name`.
+- `{port_id}`: Accepts either the port-forward ID (e.g. `pf-a1b2c3d4e5f6`) or the container port number string (e.g. `8000`).
 
-### 1.3 隔离级别说明
+### 1.3 Isolation Mode
 
-- 服务端启动时通过 `--isolation` 锁定容器隔离模式（`process` 或 `hyperv`），`POST /api/v1/envs`、`POST /api/v1/run`、`POST /api/v1/images/bake` 请求体中的 `isolation` 字段会被服务端忽略。
+- The isolation mode (`process` or `hyperv`) is locked at server startup via `--isolation`; any `isolation` field supplied in `POST /api/v1/envs`, `POST /api/v1/run`, or `POST /api/v1/images/bake` request bodies is ignored.
 
-### 1.4 统一错误格式与状态码
+### 1.4 Error Format & Status Codes
 
-错误响应统一返回 `application/json`：
+All error responses return `application/json`:
 
 ```json
-{"error": "<可读错误信息>"}
+{"error": "<human-readable message>"}
 ```
 
-| HTTP 状态码 | 触发场景 |
+| HTTP Status | Condition |
 | :--- | :--- |
-| `400 Bad Request` | JSON 解析失败、必填字段为空、非法路径/端口/模式、未启用网络时请求端口映射等 |
-| `401 Unauthorized` | Bearer Token 缺失或不匹配 |
-| `403 Forbidden` | 向 `read_only: true` 的挂载目录写入/拷入，或宿主机路径不在服务端 `--allowed-host-roots` 白名单内（或启用了 `--disable-host-mounts`） |
-| `404 Not Found` | 环境、进程、端口转发、挂载项、容器内文件/路径或宿主机源路径不存在 |
-| `409 Conflict` | 环境已销毁、环境处于 `paused` 暂停态、自定义环境名重复、容器目标路径已存在挂载 |
-| `413 Request Entity Too Large` | `PUT /files` 原始上传体超过 `64 MiB` |
-| `429 Too Many Requests` | 活跃环境数量达到 `--max-envs` 上限 |
-| `500 Internal Server Error` | 底层 Windows HCS / HCN / 存储等系统调用失败 |
+| `400 Bad Request` | Invalid JSON, missing required field, invalid path/port/mode, port forwarding on an offline container, etc. |
+| `401 Unauthorized` | Missing or invalid Bearer Token |
+| `403 Forbidden` | Writing/copying into a `read_only: true` mount, or host path outside `--allowed-host-roots` (or `--disable-host-mounts` enabled) |
+| `404 Not Found` | Environment, process, port forward, mount, container path, or host source path not found |
+| `409 Conflict` | Environment destroyed or `paused`, duplicate custom name, or container mount path already mounted |
+| `413 Request Entity Too Large` | Raw `PUT /files` payload exceeds `64 MiB` |
+| `429 Too Many Requests` | Active environment count reached `--max-envs` |
+| `500 Internal Server Error` | Underlying Windows HCS / HCN / storage system call error |
 
 ---
 
-## 2. 路由总览
+## 2. Endpoint Summary
 
-| 分类 | 方法与路径 | 说明 |
+| Category | Method & Path | Description |
 | :--- | :--- | :--- |
-| 健康检查 | `GET /health` | 查看服务状态、默认配置与预热池状态 |
-| 环境管理 | `POST /api/v1/envs` | 创建环境 |
-| 环境管理 | `GET /api/v1/envs` | 列出活跃环境 |
-| 环境管理 | `GET /api/v1/envs/{id}` | 查询环境详情 |
-| 环境管理 | `GET /api/v1/envs/{id}/stats` | 查询容器实时资源统计（CPU / 内存 / 磁盘 I/O / 网络流量） |
-| 环境管理 | `POST /api/v1/envs/{id}/pause` | 暂停容器执行（HCS v2 Pause，Hyper-V 隔离支持） |
-| 环境管理 | `POST /api/v1/envs/{id}/resume` | 恢复已暂停的容器 |
-| 环境管理 | `PATCH /api/v1/envs/{id}/network` | 运行时热更新网络策略（DNS 规则 / 内核 ACL / 出站带宽限速） |
-| 环境管理 | `DELETE /api/v1/envs/{id}` | 销毁环境 |
-| 命令执行 | `POST /api/v1/envs/{id}/exec` | 同步执行命令 |
-| 命令执行 | `POST /api/v1/envs/{id}/exec/stream` | **SSE 实时流式**执行命令 |
-| 命令执行 | `GET /api/v1/envs/{id}/exec/ws` | **WebSocket 双向交互**执行（支持管道与 ConPTY TTY、`resize`、`eof`） |
-| 命令执行 | `POST /api/v1/run` | 一次性即用即毁执行 |
-| 异步/后台进程 | `POST /api/v1/envs/{id}/processes` | 启动异步命令或后台常驻进程（支持 `interactive`/`tty`） |
-| 异步/后台进程 | `GET /api/v1/envs/{id}/processes` | 列出环境内全部进程 |
-| 异步/后台进程 | `GET /api/v1/envs/{id}/processes/{proc_id}` | 查询进程状态与增量日志（支持长轮询） |
-| 异步/后台进程 | `GET /api/v1/envs/{id}/processes/{proc_id}/stream` | **SSE 实时流式**订阅进程日志 |
-| 异步/后台进程 | `GET /api/v1/envs/{id}/processes/{proc_id}/ws` | **WebSocket 双向附加**后台进程（回放日志 + 实时交互输入，断开不杀进程） |
-| 异步/后台进程 | `POST /api/v1/envs/{id}/processes/{proc_id}/stdin` | REST 方式向运行中后台进程写入 stdin / 发送 EOF |
-| 异步/后台进程 | `DELETE /api/v1/envs/{id}/processes/{proc_id}` | 强制终止进程及其子进程树 |
-| 端口映射 | `POST /api/v1/envs/{id}/ports` | 创建宿主机→容器 TCP 端口映射 |
-| 端口映射 | `GET /api/v1/envs/{id}/ports` | 列出活跃端口映射 |
-| 端口映射 | `DELETE /api/v1/envs/{id}/ports/{port_id}` | 关闭端口映射 |
-| 目录挂载 | `POST /api/v1/envs/{id}/mounts` | 运行时零停机挂载宿主机目录 |
-| 目录挂载 | `DELETE /api/v1/envs/{id}/mounts` | 运行时零停机卸载宿主机目录 |
-| 文件与目录传输 | `POST /api/v1/envs/{id}/files/read` | JSON 方式读取容器内文件（文本/Base64） |
-| 文件与目录传输 | `POST /api/v1/envs/{id}/files/write` | JSON 方式写入容器内文件（文本/Base64） |
-| 文件与目录传输 | `GET /api/v1/envs/{id}/files` | 原始字节流下载容器内文件 |
-| 文件与目录传输 | `PUT /api/v1/envs/{id}/files` | 原始字节流上传容器内文件 |
-| 文件与目录传输 | `POST /api/v1/envs/{id}/copy` | 宿主机→容器单次复制文件或文件夹（无同步） |
-| 文件与目录传输 | `POST /api/v1/envs/{id}/copy-out` | 容器→宿主机单次复制文件或文件夹（无同步） |
-| 镜像与工具 | `GET /api/v1/images` | 列出本地已解包镜像 |
-| 镜像与工具 | `POST /api/v1/images/pull` | 拉取并解包 Windows OCI 镜像 |
-| 镜像与工具 | `POST /api/v1/images/bake` | 烘焙单层开发工具镜像 |
-| 镜像与工具 | `GET /api/v1/tools` | 列出内置可烘焙开发工具配方 |
-| MCP 端点 | `POST /mcp`（及 Streamable HTTP） | 挂载 MCP Streamable HTTP 服务端（`--mcp=true` 时启用） |
+| Health | `GET /health` | Server status, defaults, and warm pool readiness |
+| Environments | `POST /api/v1/envs` | Create an environment |
+| Environments | `GET /api/v1/envs` | List active environments |
+| Environments | `GET /api/v1/envs/{id}` | Get environment details |
+| Environments | `GET /api/v1/envs/{id}/stats` | Live resource stats (CPU / memory / disk I/O / network traffic) |
+| Environments | `POST /api/v1/envs/{id}/pause` | Pause container CPU execution (HCS v2 Pause; Hyper-V supported) |
+| Environments | `POST /api/v1/envs/{id}/resume` | Resume a paused container |
+| Environments | `PATCH /api/v1/envs/{id}/network` | Live hot-update of network policy (DNS / kernel ACL / QoS cap) |
+| Environments | `DELETE /api/v1/envs/{id}` | Destroy an environment |
+| Execution | `POST /api/v1/envs/{id}/exec` | Synchronous command execution |
+| Execution | `POST /api/v1/envs/{id}/exec/stream` | **SSE real-time streaming** execution |
+| Execution | `GET /api/v1/envs/{id}/exec/ws` | **WebSocket bidirectional interactive** execution (pipe or ConPTY TTY, `resize`, `eof`) |
+| Execution | `POST /api/v1/run` | One-shot ephemeral execution |
+| Async / Daemons | `POST /api/v1/envs/{id}/processes` | Start an async job or background daemon (supports `interactive`/`tty`) |
+| Async / Daemons | `GET /api/v1/envs/{id}/processes` | List all tracked processes in an environment |
+| Async / Daemons | `GET /api/v1/envs/{id}/processes/{proc_id}` | Query process status & incremental logs (supports long-polling) |
+| Async / Daemons | `GET /api/v1/envs/{id}/processes/{proc_id}/stream` | **SSE real-time** log subscription |
+| Async / Daemons | `GET /api/v1/envs/{id}/processes/{proc_id}/ws` | **WebSocket attach** to background process (log replay + live stdin; disconnect detaches without killing) |
+| Async / Daemons | `POST /api/v1/envs/{id}/processes/{proc_id}/stdin` | Write stdin / send EOF via REST |
+| Async / Daemons | `DELETE /api/v1/envs/{id}/processes/{proc_id}` | Kill process and its entire child tree |
+| Port Forwards | `POST /api/v1/envs/{id}/ports` | Create host → container TCP port forward |
+| Port Forwards | `GET /api/v1/envs/{id}/ports` | List active port forwards |
+| Port Forwards | `DELETE /api/v1/envs/{id}/ports/{port_id}` | Remove a port forward |
+| Mounts | `POST /api/v1/envs/{id}/mounts` | Zero-downtime dynamic host directory mount |
+| Mounts | `DELETE /api/v1/envs/{id}/mounts` | Zero-downtime dynamic host directory unmount |
+| Files & Copy | `POST /api/v1/envs/{id}/files/read` | Read container file via JSON (UTF-8 / Base64) |
+| Files & Copy | `POST /api/v1/envs/{id}/files/write` | Write container file via JSON (UTF-8 / Base64) |
+| Files & Copy | `GET /api/v1/envs/{id}/files` | Download raw file bytes |
+| Files & Copy | `PUT /api/v1/envs/{id}/files` | Upload raw file bytes |
+| Files & Copy | `POST /api/v1/envs/{id}/copy` | One-time host → container file or folder copy (no sync) |
+| Files & Copy | `POST /api/v1/envs/{id}/copy-out` | One-time container → host file or folder copy (no sync) |
+| Images & Tools | `GET /api/v1/images` | List locally unpacked images |
+| Images & Tools | `POST /api/v1/images/pull` | Pull & unpack a Windows OCI image |
+| Images & Tools | `POST /api/v1/images/bake` | Bake a single-layer dev tools image |
+| Images & Tools | `GET /api/v1/tools` | List built-in dev tool recipes |
+| MCP Endpoint | `POST /mcp` (Streamable HTTP) | MCP Streamable HTTP endpoint (when `--mcp=true`) |
 
 ---
 
-## 3. 健康检查
+## 3. Health Check
 
 ### `GET /health`
 
-无需鉴权。返回 `200 OK`：
+Unauthenticated. Returns `200 OK`:
 
 ```json
 {
@@ -114,11 +116,11 @@
 
 ---
 
-## 4. 环境生命周期
+## 4. Environment Lifecycle
 
-### 4.1 创建环境：`POST /api/v1/envs`
+### 4.1 Create Environment: `POST /api/v1/envs`
 
-请求体可为空（全部使用服务端默认配置），常用字段如下：
+The request body may be empty (uses server defaults). Common fields:
 
 ```json
 {
@@ -158,11 +160,11 @@
 }
 ```
 
-- `lifecycle`：`persistent`（默认）或 `ephemeral`。
-- `ttl_seconds`：`0` 使用服务端默认值，`< 0` 永不空闲过期。
-- `network_policy.mode`：`allow_all`（默认）| `denylist` | `allowlist` | `none`；未传 `network_policy` 时继承服务端默认网络策略（默认 `allow_all`），若服务端配置为 `--net-mode none` 且请求显式传 `enable_network: true` 则等价于 `allow_all`。
+- `lifecycle`: `persistent` (default) or `ephemeral`.
+- `ttl_seconds`: `0` uses server default; `< 0` disables idle expiration.
+- `network_policy.mode`: `allow_all` (default) | `denylist` | `allowlist` | `none`. When omitted, inherits the server's default network policy (default `allow_all`); if the server is configured with `--net-mode none`, passing `enable_network: true` opts into `allow_all`.
 
-响应：`201 Created`，返回 `EnvInfo`：
+Response: `201 Created` (`EnvInfo`):
 
 ```json
 {
@@ -190,29 +192,21 @@
 }
 ```
 
-### 4.2 列出环境：`GET /api/v1/envs`
+### 4.2 List Environments: `GET /api/v1/envs`
 
-响应：`200 OK`
+Response: `200 OK` — `{"environments": [/* EnvInfo[] */]}`.
 
-```json
-{"environments": [/* EnvInfo[] */]}
-```
+### 4.3 Get Environment: `GET /api/v1/envs/{id}`
 
-### 4.3 查询单个环境：`GET /api/v1/envs/{id}`
+Response: `200 OK` — `EnvInfo`.
 
-响应：`200 OK`，返回 `EnvInfo`。
+### 4.4 Destroy Environment: `DELETE /api/v1/envs/{id}`
 
-### 4.4 销毁环境：`DELETE /api/v1/envs/{id}`
+Response: `200 OK` — `{"env_id": "la-46b320cb98c34964", "destroyed": true}`.
 
-响应：`200 OK`
+### 4.5 Live Resource Stats: `GET /api/v1/envs/{id}/stats`
 
-```json
-{"env_id": "la-46b320cb98c34964", "destroyed": true}
-```
-
-### 4.5 实时资源统计：`GET /api/v1/envs/{id}/stats`
-
-查询 HCS v2 `Statistics`（及 Hyper-V UVM `Memory`）与 HNS 端点网络流量计数。响应 `200 OK`（`EnvStats`）：
+Queries HCS v2 `Statistics` (plus Hyper-V UVM `Memory`) and HNS endpoint counters. Response `200 OK` (`EnvStats`):
 
 ```json
 {
@@ -254,14 +248,14 @@
 }
 ```
 
-### 4.6 暂停与恢复：`POST /api/v1/envs/{id}/pause` / `POST /api/v1/envs/{id}/resume`
+### 4.6 Pause & Resume: `POST /api/v1/envs/{id}/pause` / `POST /api/v1/envs/{id}/resume`
 
-- `POST /api/v1/envs/{id}/pause`：通过 HCS v2 `HcsPauseComputeSystem` 挂起容器 CPU 调度（Hyper-V 隔离原生支持；Windows Process 隔离视宿主机内核版本而定，不支持时返回 `400`）。成功返回 `200 OK` 与更新后 `status: "paused"` 的 `EnvInfo`。暂停态下调用 `exec` / `processes` / `network` 会返回 `409 Conflict`。
-- `POST /api/v1/envs/{id}/resume`：通过 HCS v2 `HcsResumeComputeSystem` 恢复执行，返回 `status: "running"` 的 `EnvInfo`。
+- `POST /api/v1/envs/{id}/pause`: Suspends CPU scheduling via HCS v2 `HcsPauseComputeSystem` (natively supported in Hyper-V; returns `400` if unsupported by the host build in Process isolation). Returns `200 OK` with `status: "paused"`. Calling `exec` / `processes` / `network` while paused returns `409 Conflict`.
+- `POST /api/v1/envs/{id}/resume`: Resumes execution via `HcsResumeComputeSystem` and returns `status: "running"`.
 
-### 4.7 运行时网络策略热更新：`PATCH /api/v1/envs/{id}/network`
+### 4.7 Live Network Policy Update: `PATCH /api/v1/envs/{id}/network`
 
-在不重启容器的情况下热更新已联网环境的网络访问策略（要求原环境创建时已启用网络且目标 `mode != "none"`）。请求体为完整的 `NetworkPolicy` JSON：
+Hot-updates network access policy without restarting the container (requires an active networked environment and target `mode != "none"`). Request body is a full `NetworkPolicy` JSON:
 
 ```json
 {
@@ -273,15 +267,15 @@
 }
 ```
 
-响应：`200 OK`，返回更新后包含最新 `network_policy` 与 `network_bandwidth_max` 的 `EnvInfo`。
+Response: `200 OK`, returning updated `EnvInfo`.
 
 ---
 
-## 5. 命令执行（同步 / SSE 流式 / 一次性）
+## 5. Command Execution (Sync / SSE Stream / Ephemeral)
 
-### 5.1 同步执行：`POST /api/v1/envs/{id}/exec`
+### 5.1 Synchronous Exec: `POST /api/v1/envs/{id}/exec`
 
-请求体（`ExecRequest`）：
+Request body (`ExecRequest`):
 
 ```json
 {
@@ -297,10 +291,10 @@
 }
 ```
 
-- `shell`：`powershell`（5.1）| `pwsh`（PowerShell 7）| `cmd` | `gitbash`（别名 `bash`）| `raw`；省略时使用服务端 `--default-shell`（默认 `powershell`）。
-- `reuse_shell`：可选布尔值（也可通过服务端 `--reuse-shell` 或 YAML `reuse_shell: true` 全局默认开启）。启用后，对不带 `stdin`/`env`/`user` 覆盖的同步 `powershell`/`pwsh`/`gitbash` 命令复用容器内常驻解释器会话，免去每次命令的 Shell 冷启动开销。
+- `shell`: `powershell` (5.1) | `pwsh` (PowerShell 7) | `cmd` | `gitbash` (alias `bash`) | `raw`; omits to use server `--default-shell` (default `powershell`).
+- `reuse_shell`: Optional boolean (also configurable globally via `--reuse-shell` or YAML `reuse_shell: true`). Reuses a persistent in-container shell session for consecutive `powershell`/`pwsh`/`gitbash` calls without `stdin`/`env`/`user` overrides, eliminating per-call shell cold-start latency.
 
-响应：`200 OK`（`ExecResult`）：
+Response: `200 OK` (`ExecResult`):
 
 ```json
 {
@@ -316,10 +310,10 @@
 }
 ```
 
-### 5.2 SSE 实时流式执行：`POST /api/v1/envs/{id}/exec/stream`
+### 5.2 SSE Streaming Exec: `POST /api/v1/envs/{id}/exec/stream`
 
-- 请求体与 `POST /api/v1/envs/{id}/exec` 完全相同（`ExecRequest`）。
-- 响应：`200 OK`，`Content-Type: text/event-stream`，每个事件以标准 SSE 帧推送：
+- Same request body as `POST /api/v1/envs/{id}/exec`.
+- Response: `200 OK`, `Content-Type: text/event-stream`, emitting standard SSE frames:
   ```text
   event: stdout
   data: {"type":"stdout","data":"step 1\r\n","offset":8}
@@ -330,21 +324,19 @@
   event: result
   data: {"type":"result","result":{"env_id":"la-...","stdout":"step 1\r\n","stderr":"warn...\r\n","exit_code":0,"timed_out":false,"duration_ms":1230,"destroyed":false}}
   ```
-- 若流开始后发生错误，额外推送 `event: error`（`{"type":"error","error":"..."}`）。
+- Emits `event: error` (`{"type":"error","error":"..."}`) if an error occurs after streaming begins.
 
-### 5.3 一次性即用即毁执行：`POST /api/v1/run`
+### 5.3 One-Shot Ephemeral Execution: `POST /api/v1/run`
 
-请求体（`RunEphemeralRequest`）：合并了创建参数与执行参数（`command` 必填，支持 `image`、`shell`、`workdir`、`env`、`stdin`、`timeout_seconds`、`memory_mb`、`cpu_count`、`mounts`、`user`、`enable_network`、`network_policy`、`enable_gpu`、`gpu_device_ids`）。
-
-响应：`200 OK`，返回 `ExecResult`（其中 `destroyed: true`）。
+Request body (`RunEphemeralRequest`) combines create and exec options (`command` required). Response: `200 OK`, returning `ExecResult` (`destroyed: true`).
 
 ---
 
-## 6. 异步命令与后台常驻进程
+## 6. Async Commands & Background Daemons
 
-### 6.1 启动异步/后台进程：`POST /api/v1/envs/{id}/processes`
+### 6.1 Start Process: `POST /api/v1/envs/{id}/processes`
 
-请求体（`StartProcessRequest`）：
+Request body (`StartProcessRequest`):
 
 ```json
 {
@@ -359,9 +351,9 @@
 }
 ```
 
-- `timeout_seconds`: `0` 表示不超时（常驻后台模式）；`> 0` 表示到达秒数后自动强杀并标记 `timed_out`。
+- `timeout_seconds`: `0` disables timeout (daemon mode); `> 0` terminates on expiry and marks `timed_out`.
 
-响应：`201 Created`（`ProcessInfo`）：
+Response: `201 Created` (`ProcessInfo`):
 
 ```json
 {
@@ -380,24 +372,20 @@
 }
 ```
 
-- `status` 枚举：`running` | `exited` | `killed` | `timed_out`。
+- `status` values: `running` | `exited` | `killed` | `timed_out`.
 
-### 6.2 列出进程：`GET /api/v1/envs/{id}/processes`
+### 6.2 List Processes: `GET /api/v1/envs/{id}/processes`
 
-响应：`200 OK`
+Response: `200 OK` — `{"processes": [/* ProcessInfo[] */]}`.
 
-```json
-{"processes": [/* ProcessInfo[] */]}
-```
+### 6.3 Get Status & Incremental Logs: `GET /api/v1/envs/{id}/processes/{proc_id}`
 
-### 6.3 查询状态与增量日志：`GET /api/v1/envs/{id}/processes/{proc_id}`
+Query parameters:
+- `stdout_offset` (int64, default `0`): Byte offset to read from (pass previous `next_stdout_offset` for incremental polling).
+- `stderr_offset` (int64, default `0`): Same for `stderr`.
+- `wait_seconds` (int, default `0`, max `60`): Long-poll duration waiting for process exit.
 
-查询参数：
-- `stdout_offset`（int64，默认 `0`）：从该字节偏移起读取新增 `stdout`（传上次返回的 `next_stdout_offset` 实现增量拉取）。
-- `stderr_offset`（int64，默认 `0`）：同上，对应 `stderr`。
-- `wait_seconds`（int，默认 `0`，上限 `60`）：长轮询等待进程退出的最长时间。
-
-响应：`200 OK`（`ProcessLogsResult`）：
+Response: `200 OK` (`ProcessLogsResult`):
 
 ```json
 {
@@ -413,55 +401,50 @@
 }
 ```
 
-### 6.4 SSE 实时订阅进程日志：`GET /api/v1/envs/{id}/processes/{proc_id}/stream`
+### 6.4 SSE Log Stream: `GET /api/v1/envs/{id}/processes/{proc_id}/stream`
 
-查询参数：
-- `stdout_offset`（int64，默认 `0`）
-- `stderr_offset`（int64，默认 `0`）
-
-响应：`200 OK`，`Content-Type: text/event-stream`。实时推送 `event: stdout`、`event: stderr`，进程退出后排空剩余日志并推送：
+Query parameters: `stdout_offset` (int64, default `0`), `stderr_offset` (int64, default `0`).
+Streams `event: stdout` / `event: stderr` frames and finishes with:
 
 ```text
 event: exit
 data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,...}}
 ```
 
-### 6.5 终止进程树：`DELETE /api/v1/envs/{id}/processes/{proc_id}`
+### 6.5 Kill Process Tree: `DELETE /api/v1/envs/{id}/processes/{proc_id}`
 
-强杀目标进程及其全部子进程，返回 `200 OK` 及最新 `ProcessInfo`（`status: "killed"`）。
+Kills the target process and all descendants, returning `200 OK` with updated `ProcessInfo` (`status: "killed"`).
 
-### 6.6 REST 写入后台进程 stdin：`POST /api/v1/envs/{id}/processes/{proc_id}/stdin`
+### 6.6 Write Process Stdin (REST): `POST /api/v1/envs/{id}/processes/{proc_id}/stdin`
 
 ```json
 {"data": "yes\n", "data_base64": "", "close_stdin": false}
 ```
 
-响应：`200 OK`（`{"env_id":"...","proc_id":"...","bytes_written":4,"stdin_closed":false}`）。
+Response: `200 OK` (`{"env_id":"...","proc_id":"...","bytes_written":4,"stdin_closed":false}`).
 
-### 6.7 WebSocket 双向交互协议（`/exec/ws` 与 `/processes/{proc_id}/ws`）
+### 6.7 WebSocket Bidirectional Protocol (`/exec/ws` & `/processes/{proc_id}/ws`)
 
-- 鉴权：支持 `Authorization: Bearer <token>` 请求头，浏览器 `new WebSocket(...)` 也可使用查询参数 `?token=<secret>`。
-- **交互式启动 Exec**：`GET /api/v1/envs/{id}/exec/ws`
-  - **方式 A（查询参数立即启动）**：`?command=...&shell=powershell|pwsh|cmd|raw&workdir=C:\&tty=true&cols=120&rows=30&timeout_seconds=0&destroy_after=false`（仅传 `tty=true` 或 `auto_start=true` 且省略 `command` 时自动启动交互式 Shell）。
-  - **方式 B（首帧 JSON 启动）**：不传上述启动参数直接建连后，发送首帧 `{"type":"start","command":"...","shell":"powershell","env":{...},"tty":true,"cols":120,"rows":30}`。
-  - 客户端断开 WebSocket 时自动终止该临时交互进程。
-- **附加交互后台进程**：`GET /api/v1/envs/{id}/processes/{proc_id}/ws?stdout_offset=0&stderr_offset=0`
-  - 建连后先推送 `started`，从偏移量回放缓冲并转入实时推送；**断开 WebSocket 仅分离，不会杀死后台进程**，可随时重连。
-- **客户端 → 服务端帧**：
-  - JSON 文本帧：`{"type":"stdin","data":"hello\n"}`、`{"type":"stdin_base64","data":"..."}`、`{"type":"eof"}`、`{"type":"resize","cols":140,"rows":40}`、`{"type":"kill"}`、`{"type":"ping"}`。
-  - **原始 Binary 帧**：直接作为原始字节写入目标进程 `stdin`。
-- **服务端 → 客户端帧（JSON 文本帧）**：
-  - `{"type":"started","process":{...}}`、`{"type":"stdout","data":"...","offset":42}`、`{"type":"stderr","data":"...","offset":12}`、`{"type":"result","result":{...}}`（`/exec/ws` 结束）、`{"type":"exit","process":{...}}`（`/processes/{proc_id}/ws` 结束）、`{"type":"pong"}`、`{"type":"error","error":"..."}`。
+- Auth: Supports `Authorization: Bearer <token>` header or `?token=<secret>` query parameter (for browser `WebSocket` clients).
+- **Interactive Exec**: `GET /api/v1/envs/{id}/exec/ws`
+  - **Mode A (Query Start)**: `?command=...&shell=powershell|pwsh|cmd|gitbash|raw&workdir=C:\&tty=true&cols=120&rows=30&timeout_seconds=0&destroy_after=false` (passing `tty=true` or `auto_start=true` without `command` launches an interactive shell).
+  - **Mode B (Initial JSON Frame)**: Connect without start params, then send `{"type":"start","command":"...","shell":"powershell","env":{...},"tty":true,"cols":120,"rows":30}`.
+  - Disconnecting automatically kills the ephemeral interactive process.
+- **Attach Background Process**: `GET /api/v1/envs/{id}/processes/{proc_id}/ws?stdout_offset=0&stderr_offset=0`
+  - Emits `started`, replays buffered logs from the requested offsets, and streams live output. **Disconnecting detaches cleanly without killing the daemon**, allowing reconnection anytime.
+- **Client → Server Frames**:
+  - JSON text frames: `{"type":"stdin","data":"hello\n"}`, `{"type":"stdin_base64","data":"..."}`, `{"type":"eof"}`, `{"type":"resize","cols":140,"rows":40}`, `{"type":"kill"}`, `{"type":"ping"}`.
+  - **Raw Binary frame**: Written directly as raw bytes to `stdin`.
+- **Server → Client Frames (JSON text)**:
+  - `started`, `stdout`, `stderr`, `result` (`/exec/ws` exit), `exit` (`/processes/{proc_id}/ws` exit), `pong`, `error`.
 
 ---
 
-## 7. 端口映射
+## 7. Port Forwarding
 
-### 7.1 创建端口映射：`POST /api/v1/envs/{id}/ports`
+### 7.1 Create Port Forward: `POST /api/v1/envs/{id}/ports`
 
-要求容器已启用网络（`network_policy.mode != "none"`；支持在 `allowlist` 零外网模式下使用）。
-
-请求体（`PortForwardRequest`）：
+Requires container networking (`network_policy.mode != "none"`; works in strict `allowlist` mode as well).
 
 ```json
 {
@@ -472,10 +455,10 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-- `host_port`: `0` 表示自动分配宿主机空闲端口。
-- `host_ip`: 默认 `127.0.0.1`（仅本机可访问），可显式指定 `0.0.0.0`。
+- `host_port`: `0` assigns a free ephemeral host port.
+- `host_ip`: Defaults to `127.0.0.1` (loopback only); set `0.0.0.0` to expose externally.
 
-响应：`201 Created`（`PortForwardInfo`）：
+Response: `201 Created` (`PortForwardInfo`):
 
 ```json
 {
@@ -492,27 +475,19 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-### 7.2 列出端口映射：`GET /api/v1/envs/{id}/ports`
+### 7.2 List Port Forwards: `GET /api/v1/envs/{id}/ports`
 
-响应：`200 OK`
+Response: `200 OK` — `{"port_forwards": [/* PortForwardInfo[] */]}`.
 
-```json
-{"port_forwards": [/* PortForwardInfo[] */]}
-```
+### 7.3 Remove Port Forward: `DELETE /api/v1/envs/{id}/ports/{port_id}`
 
-### 7.3 关闭端口映射：`DELETE /api/v1/envs/{id}/ports/{port_id}`
-
-`{port_id}` 可传转发 ID（`pf-...`）或容器端口号（如 `8000`）。响应：`200 OK`：
-
-```json
-{"env_id": "la-46b320cb98c34964", "port_id": "pf-1a2b3c4d5e6f", "removed": true}
-```
+`{port_id}` accepts either `pf-...` or a container port string (e.g. `8000`). Response: `200 OK` — `{"env_id": "...", "port_id": "...", "removed": true}`.
 
 ---
 
-## 8. 目录挂载（运行时零停机）
+## 8. Dynamic Directory Mounts (Zero-Downtime)
 
-### 8.1 动态挂载目录：`POST /api/v1/envs/{id}/mounts`
+### 8.1 Mount Directory: `POST /api/v1/envs/{id}/mounts`
 
 ```json
 {
@@ -522,27 +497,17 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-响应：`200 OK`（`MountDirResult`）：
+Response: `200 OK` (`MountDirResult`) containing the updated `mounts` array.
 
-```json
-{
-  "env_id": "la-46b320cb98c34964",
-  "env_name": "dev-sandbox",
-  "mounts": [
-    {"host_path": "D:\\Data", "container_path": "C:\\data", "read_only": true}
-  ]
-}
-```
+### 8.2 Unmount Directory: `DELETE /api/v1/envs/{id}/mounts`
 
-### 8.2 动态卸载目录：`DELETE /api/v1/envs/{id}/mounts`
-
-支持查询参数 `?path=C:\data` 或 JSON 请求体 `{"container_path": "C:\\data"}`。响应：`200 OK`，返回更新后的 `MountDirResult`。
+Accepts query `?path=C:\data` or JSON body `{"container_path": "C:\\data"}`. Response: `200 OK` (`MountDirResult`).
 
 ---
 
-## 9. 文件读写与单次文件/目录双向复制
+## 9. File I/O & One-Time Bidirectional Copy
 
-### 9.1 JSON 读取文件：`POST /api/v1/envs/{id}/files/read`
+### 9.1 Read File (JSON): `POST /api/v1/envs/{id}/files/read`
 
 ```json
 {
@@ -553,10 +518,10 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-- `encoding`：`auto`（默认，自动区分 UTF-8 文本与二进制 Base64）| `utf8` | `base64`。
-- 响应：`200 OK`（`ReadFileResult`：含 `size_bytes`、`encoding`、`content` / `content_base64`、`is_binary`、`truncated`）。
+- `encoding`: `auto` (default; auto-detects UTF-8 vs Base64 binary) | `utf8` | `base64`.
+- Response: `200 OK` (`ReadFileResult`).
 
-### 9.2 JSON 写入文件：`POST /api/v1/envs/{id}/files/write`
+### 9.2 Write File (JSON): `POST /api/v1/envs/{id}/files/write`
 
 ```json
 {
@@ -567,20 +532,19 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-- `content_base64` 非空时优先于 `content`（适合二进制文件）。
-- 响应：`200 OK`（`WriteFileResult`：`{"env_id":"...","path":"C:\\work\\app.py","bytes_written":12}`）。
+- `content_base64` takes precedence over `content` when non-empty.
+- Response: `200 OK` (`WriteFileResult`).
 
-### 9.3 原始字节流下载：`GET /api/v1/envs/{id}/files?path=C:\...&offset=0&max_bytes=0`
+### 9.3 Download Raw Bytes: `GET /api/v1/envs/{id}/files?path=C:\...&offset=0&max_bytes=0`
 
-- 响应：`200 OK`，`Content-Type: application/octet-stream`，响应体为原始字节。
-- 附加响应头：`X-LockAway-Path`、`X-LockAway-Total-Size`、可选 `X-LockAway-Truncated: true`。
+- Response: `200 OK`, `Content-Type: application/octet-stream`.
+- Headers: `X-LockAway-Path`, `X-LockAway-Total-Size`, optional `X-LockAway-Truncated: true`.
 
-### 9.4 原始字节流上传：`PUT /api/v1/envs/{id}/files?path=C:\...&append=false`
+### 9.4 Upload Raw Bytes: `PUT /api/v1/envs/{id}/files?path=C:\...&append=false`
 
-- 请求体为原始二进制字节流（上限 `64 MiB`）。
-- 响应：`200 OK`，返回 `WriteFileResult`。
+- Raw binary body (up to `64 MiB`). Response: `200 OK` (`WriteFileResult`).
 
-### 9.5 宿主机→容器单次复制（文件或文件夹）：`POST /api/v1/envs/{id}/copy`
+### 9.5 One-Time Copy Host → Container: `POST /api/v1/envs/{id}/copy`
 
 ```json
 {
@@ -589,21 +553,9 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-响应：`200 OK`（`CopyToEnvResult`）：
+Response: `200 OK` (`CopyToEnvResult` with `is_dir`, `files_copied`, `bytes_copied`).
 
-```json
-{
-  "env_id": "la-46b320cb98c34964",
-  "env_name": "dev-sandbox",
-  "host_path": "D:\\MyProject",
-  "container_path": "C:\\work\\MyProject",
-  "is_dir": true,
-  "files_copied": 42,
-  "bytes_copied": 1048576
-}
-```
-
-### 9.6 容器→宿主机单次拷出（文件或文件夹）：`POST /api/v1/envs/{id}/copy-out`
+### 9.6 One-Time Copy Container → Host: `POST /api/v1/envs/{id}/copy-out`
 
 ```json
 {
@@ -612,41 +564,29 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-响应：`200 OK`（`CopyFromEnvResult`）：
-
-```json
-{
-  "env_id": "la-46b320cb98c34964",
-  "env_name": "dev-sandbox",
-  "container_path": "C:\\work\\dist",
-  "host_path": "D:\\Artifacts\\dist",
-  "is_dir": true,
-  "files_copied": 12,
-  "bytes_copied": 524288
-}
-```
+Response: `200 OK` (`CopyFromEnvResult` with `is_dir`, `files_copied`, `bytes_copied`).
 
 ---
 
-## 10. 镜像与开发工具管理
+## 10. Images & Dev Tool Recipes
 
-### 10.1 列出本地镜像：`GET /api/v1/images`
+### 10.1 List Local Images: `GET /api/v1/images`
 
-响应：`200 OK`，`{"images": [/* ImageInfo[] */]}`。
+Response: `200 OK` — `{"images": [/* ImageInfo[] */]}`.
 
-### 10.2 拉取镜像：`POST /api/v1/images/pull`
+### 10.2 Pull Image: `POST /api/v1/images/pull`
 
 ```json
 {"reference": "mcr.microsoft.com/windows/servercore:ltsc2022", "force": false}
 ```
 
-`reference` 可省略（使用服务端默认基础镜像）。响应：`200 OK`，返回 `ImageInfo`。
+`reference` is optional (auto-selects compatible base image). Response: `200 OK` (`ImageInfo`).
 
-### 10.3 列出内置工具配方：`GET /api/v1/tools`
+### 10.3 List Tool Recipes: `GET /api/v1/tools`
 
-响应：`200 OK`，`{"tools": [/* ToolRecipeInfo[] */]}`（包含 `python`、`node`、`dotnet`、`git`、`go`、`pwsh`、`java`、`msvc`、`rust`）。
+Response: `200 OK` — `{"tools": [/* ToolRecipeInfo[] */]}` (`python`, `node`, `dotnet`, `git`, `go`, `pwsh`, `java`, `msvc`, `rust`).
 
-### 10.4 烘焙开发工具镜像：`POST /api/v1/images/bake`
+### 10.4 Bake Dev Tools Image: `POST /api/v1/images/bake`
 
 ```json
 {
@@ -660,4 +600,4 @@ data: {"type":"exit","process":{"id":"proc-...","status":"exited","exit_code":0,
 }
 ```
 
-响应：`201 Created`（`BakeImageResult`：含 `image`、`tool_versions`、`duration_ms`）。
+Response: `201 Created` (`BakeImageResult` with `image`, `tool_versions`, `duration_ms`).

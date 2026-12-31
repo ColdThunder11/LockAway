@@ -1,40 +1,42 @@
+English | [简体中文](README.zh-CN.md)
+
 # LockAway
 
-基于 **Windows 原生 HCS v2** 的 Go 多容器沙箱引擎，提供在独立 Windows `servercore` 容器环境中执行 Shell 的能力。
+A native **Windows HCS v2** multi-container sandbox engine written in Go, providing isolated Windows `servercore` container environments for shell execution.
 
-如果想要独立的Linux运行环境，可以使用[nanocell](https://github.com/nanocell-labs/nanocell)项目
+If you need an isolated Linux runtime environment, check out [nanocell](https://github.com/nanocell-labs/nanocell).
 
-## 核心特性
+## Core Features
 
-* **双隔离级别可选**：
-  * `process`（进程隔离 / Windows Server Silo）：原生 HCS v2 + **Forked CimFS + UnionFS** 共享只读镜像层、支持 **GPU 设备映射**（`--gpu` / `AssignedDevices`）、HCN 网络命名空间与 **BindFilter 零停机动态挂载/卸载**。
-  * `hyperv`（Hyper-V 隔离 / Utility VM）：原生 HCS v2 UVM（VmbFS 启动 + 内置 GCS 桥接）+ VSMB 只读层 + SCSI scratch 盘 + **VSMB 零停机热挂载/热卸载**。
-* **细粒度网络访问控制（内置 DNS 拦截器 + 内核级 ACL）**：默认 `allow_all`（完全放行，可选 `--block-private-net` 防 SSRF），同时支持 `denylist`（域名/CIDR/端口黑名单）、`allowlist`（内置 DNS 拦截 + 防 DNS Rebinding + 动态内核 ACL 放行）与 `none`（完全断网），支持运行时热更新。Process 隔离使用 HCN v2 WFP，Hyper-V 隔离使用原生 COM/WMI 状态化扩展端口 ACL。
-* **高性能与灵活生命周期管理**：支持持久化（`persistent`，带空闲 TTL 与暂停/恢复）与即用即毁（`ephemeral`）模式；内置多路并发预热池（Warm Pool）、快速异步销毁、Hyper-V 常驻文件 Helper 及可选常驻 Shell 复用（`--reuse-shell`）。
-* **异步进程、流式日志、双向终端与端口映射**：支持后台常驻进程、SSE 实时日志推送、WebSocket 双向交互 / ConPTY 终端（`lockaway attach`）、宿主机 ↔ 容器单次文件/目录复制以及宿主机 TCP 端口映射。
-* **常驻 Windows 服务与多协议接入**：支持一次性管理员安装为 Windows Service，后续日常 CLI / MCP / Go SDK 免管理员经由受内核 DACL 保护的本地命名管道（`\\.\pipe\lockaway`）调用；同时提供 **MCP Server**（Stdio + Streamable HTTP `/mcp`）、**HTTP REST / SSE / WebSocket API**、**Go SDK** 与 **YAML 配置文件**支持。
+* **Dual Isolation Modes**:
+  * `process` (Process isolation / Windows Server Silo): Native HCS v2 + **Forked CimFS + UnionFS** shared read-only image layers, **GPU device passthrough** (`--gpu` / `AssignedDevices`), HCN network namespaces, and **zero-downtime BindFilter dynamic mount/unmount**.
+  * `hyperv` (Hyper-V isolation / Utility VM): Native HCS v2 UVM (VmbFS boot + built-in GCS bridge) + VSMB read-only layers + SCSI scratch disk + **zero-downtime VSMB hot-mount/hot-unmount**.
+* **Fine-Grained Network Access Control (Built-in DNS Interceptor + Kernel ACLs)**: Defaults to `allow_all` (full outbound access, with optional `--block-private-net` SSRF protection), and supports `denylist` (domain/CIDR/port blocklist), `allowlist` (built-in DNS interceptor + anti-DNS-rebinding + dynamic kernel ACL opening), and `none` (completely offline), with live hot-updates. Process isolation enforces HCN v2 WFP rules; Hyper-V isolation enforces native COM/WMI stateful extended switch port ACLs.
+* **High Performance & Flexible Lifecycles**: Supports both `persistent` (with idle TTL and Pause/Resume) and `ephemeral` modes; includes a concurrent Warm Pool, fast async destroy, persistent Hyper-V in-container file helper, and optional reusable persistent shell sessions (`--reuse-shell`).
+* **Async Processes, Streaming Logs, Interactive Terminals & Port Forwarding**: Non-blocking background daemons, real-time SSE log streaming, bidirectional WebSocket / ConPTY terminals (`lockaway attach`), one-time host ↔ container file/directory copy (no two-way sync), and host TCP port forwarding.
+* **Persistent Windows Service & Multi-Protocol Access**: Install once as a Windows Service (Administrator), then run daily CLI, MCP, and Go SDK calls without Administrator privileges over a kernel DACL-protected Windows Named Pipe (`\\.\pipe\lockaway`). Supports **MCP Server** (Stdio + Streamable HTTP `/mcp`), **HTTP REST / SSE / WebSocket API**, **Go SDK**, and **YAML configuration files**.
 
-## 文档导航
+## Documentation
 
-* [安装与使用指南](docs/installation.md) — 环境准备、镜像拉取与工具烘焙、Windows 服务部署、网络控制、CLI / MCP / Go SDK 接入与测试
-* [技术实现约定](docs/architecture.md) — HCS v2 双隔离、CimFS/单层烘焙、内置 DNS + 内核 ACL、常驻 Helper 与本机访问控制架构
-* [HTTP API 规范](docs/http-api.md) — 鉴权、状态码与全部 REST / SSE / WebSocket 端点的请求与响应格式
-* [MCP 工具参考](docs/mcp-tools.md) — Stdio / Streamable HTTP 接入方式与全部 MCP 工具参数说明
+* [Installation & Usage Guide](docs/installation.md) — Prerequisites, pulling & baking images, Windows Service deployment, network control, CLI / MCP / Go SDK integration, and testing
+* [Architecture & Technical Conventions](docs/architecture.md) — HCS v2 dual isolation, CimFS / single-layer baking, built-in DNS + kernel ACLs, persistent helpers, and local access control
+* [HTTP API Specification](docs/http-api.md) — Authentication, status codes, and full REST / SSE / WebSocket endpoint schemas
+* [MCP Tools Reference](docs/mcp-tools.md) — Stdio / Streamable HTTP integration and reference for all MCP tools
 
-## 快速体验
+## Quick Start
 
 ```powershell
-# 1. 编译并检查 Windows 容器环境（首次需开启 Containers / Hyper-V 特性，详见安装指南）
+# 1. Build and check Windows container readiness (see Installation Guide for enabling Containers / Hyper-V)
 go build -o lockaway.exe ./cmd/lockaway
 .\lockaway.exe doctor
 
-# 2. 自动拉取匹配的 servercore 基础镜像并运行一次性沙箱
+# 2. Auto-pull a compatible servercore base image and run an ephemeral sandbox
 .\lockaway.exe pull
 .\lockaway.exe run "hostname; ver"
 ```
 
-完整安装步骤、开发工具镜像烘焙、Windows 常驻服务模式（免管理员调用）与 MCP / SDK 接入配置请参阅 [安装与使用指南](docs/installation.md)。
+See the [Installation & Usage Guide](docs/installation.md) for full setup instructions, dev tool image baking, non-admin Windows Service deployment, and MCP / SDK integration.
 
 ## License
 
-本项目基于 [MIT License](LICENSE) 开源。
+Released under the [MIT License](LICENSE).
