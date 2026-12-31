@@ -379,6 +379,7 @@ func buildManagerFromDaemonOpts(opts *daemonOptions, lockIsolation bool) (*manag
 		return nil, fmt.Errorf("invalid --default-shell: %w", err)
 	}
 
+	configureDataTempDir(opts.dataDir)
 	store, err := image.NewStore(opts.dataDir)
 	if err != nil {
 		return nil, err
@@ -639,6 +640,7 @@ func cmdPull(args []string) error {
 		log.Printf("auto-selected base image %s for %s (isolation=%s)", targetRef, runtime.DetectHostOS().Summary(), iso)
 	}
 
+	configureDataTempDir(*dataDir)
 	store, err := image.NewStore(*dataDir)
 	if err != nil {
 		return err
@@ -724,6 +726,7 @@ func cmdBake(args []string) error {
 		return writePrettyJSON(res)
 	}
 
+	configureDataTempDir(*dataDir)
 	store, err := image.NewStore(*dataDir)
 	if err != nil {
 		return err
@@ -947,4 +950,20 @@ func cmdCleanup(args []string) error {
 		fmt.Printf("Pruned %d unreferenced layer(s).\n", pruned)
 	}
 	return nil
+}
+
+// configureDataTempDir directs process TMP/TEMP to <data-dir>/tmp so large
+// hcsshim layer export/import staging and cp-out temp dirs stay on the data
+// volume instead of exhausting the OS system drive.
+func configureDataTempDir(dataDir string) {
+	abs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return
+	}
+	tmpDir := filepath.Join(abs, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return
+	}
+	_ = os.Setenv("TMP", tmpDir)
+	_ = os.Setenv("TEMP", tmpDir)
 }
