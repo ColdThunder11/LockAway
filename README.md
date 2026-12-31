@@ -93,17 +93,18 @@
 
 | 模式 | 说明 |
 | :--- | :--- |
-| `none`（默认） | 完全断网，不附加虚拟网卡与网络命名空间 |
-| `allow_all` | 允许完全出站访问；可选 `--block-private-net` 阻断 RFC1918 内网与云元数据地址（`169.254.0.0/16`） |
+| `allow_all`（默认） | 允许完全出站访问；可选 `--block-private-net` 阻断 RFC1918 内网与云元数据地址（`169.254.0.0/16`） |
 | `denylist` | 黑名单模式：通过内置 DNS 拦截器拦截指定域名（支持 `*.example.com`），并通过内核级 ACL（Process 走 HCN WFP / Hyper-V 走虚拟交换机扩展端口 ACL）拦截指定 CIDR/端口 |
 | `allowlist` | 白名单模式：默认阻断 `0.0.0.0/0` 及外部 53/853 DNS 端口，容器仅能请求宿主机内置 DNS 拦截器；命中的允许域名会先校验防 DNS Rebinding 并同步动态放行解析出的 IP，再返回 DNS 应答 |
+| `none` | 完全断网，不附加虚拟网卡与网络命名空间 |
 
 ```powershell
-# 1. 完全断网（默认）
-.\lockaway.exe run "Test-NetConnection 1.1.1.1 -Port 443"
+# 1. 允许完全网络访问（默认；可附加 --block-private-net 防内网 SSRF）
+.\lockaway.exe run "curl.exe -sI https://example.com"
+.\lockaway.exe run --block-private-net "curl.exe -sI https://example.com"
 
-# 2. 允许完全网络访问（可附加防内网 SSRF）
-.\lockaway.exe run --net-mode allow_all --block-private-net "curl.exe -sI https://example.com"
+# 2. 完全断网
+.\lockaway.exe run --net-mode none "Test-NetConnection 1.1.1.1 -Port 443"
 
 # 3. 黑名单模式：拦截指定域名与内网段
 .\lockaway.exe run --net-mode denylist --deny-domains "*.example.com,bad.org" --block-private-net "nslookup example.com"

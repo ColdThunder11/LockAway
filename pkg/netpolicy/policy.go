@@ -22,12 +22,10 @@ var PrivateCIDRs = []string{
 
 // ResolveEffectivePolicy merges legacy EnableNetwork with an explicit NetworkPolicy,
 // validates all rules, and returns a normalized copy.
+// When neither a policy nor an explicit mode is provided, LockAway defaults to allow_all.
 func ResolveEffectivePolicy(enableNetwork bool, raw *types.NetworkPolicy) (*types.NetworkPolicy, error) {
 	if raw == nil {
-		if enableNetwork {
-			return &types.NetworkPolicy{Mode: types.NetworkModeAllowAll}, nil
-		}
-		return &types.NetworkPolicy{Mode: types.NetworkModeNone}, nil
+		return &types.NetworkPolicy{Mode: types.NetworkModeAllowAll}, nil
 	}
 
 	p := &types.NetworkPolicy{
@@ -42,10 +40,8 @@ func ResolveEffectivePolicy(enableNetwork bool, raw *types.NetworkPolicy) (*type
 			p.Mode = types.NetworkModeAllowlist
 		case len(raw.DenyDomains) > 0 || len(raw.DenyCIDRs) > 0 || len(raw.DenyPorts) > 0:
 			p.Mode = types.NetworkModeDenylist
-		case enableNetwork:
-			p.Mode = types.NetworkModeAllowAll
 		default:
-			p.Mode = types.NetworkModeNone
+			p.Mode = types.NetworkModeAllowAll
 		}
 	}
 	if err := p.Mode.Validate(); err != nil {
@@ -221,7 +217,7 @@ func IsIPDenied(p *types.NetworkPolicy, ip net.IP, hostIPs []net.IP) bool {
 }
 
 // Equal reports whether two NetworkPolicies are semantically equivalent.
-// Nil policies are treated as Mode=none. Two Mode=none policies are always equal.
+// Nil policies are treated as Mode=allow_all (the default). Two Mode=none policies are always equal.
 // Domain, CIDR, and port lists are compared as canonicalized sets (ignoring order,
 // case, trailing dots, and duplicates), while UpstreamDNS preserves priority order.
 func Equal(a, b *types.NetworkPolicy) bool {
@@ -266,11 +262,11 @@ func Equal(a, b *types.NetworkPolicy) bool {
 
 func normalizeForCompare(p *types.NetworkPolicy) types.NetworkPolicy {
 	if p == nil {
-		return types.NetworkPolicy{Mode: types.NetworkModeNone}
+		return types.NetworkPolicy{Mode: types.NetworkModeAllowAll}
 	}
 	mode := types.NetworkMode(strings.ToLower(strings.TrimSpace(string(p.Mode))))
 	if mode == "" {
-		mode = types.NetworkModeNone
+		mode = types.NetworkModeAllowAll
 	}
 	if mode == types.NetworkModeNone {
 		return types.NetworkPolicy{Mode: types.NetworkModeNone}

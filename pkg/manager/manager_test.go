@@ -576,15 +576,17 @@ func TestWarmPoolMatchesDefaultNetworkPolicy(t *testing.T) {
 	t.Run("default_allow_all", func(t *testing.T) {
 		rt := newFakeRuntime()
 		mgr, err := New(rt, newFakeImageProvider(), Config{
-			DefaultIsolation:     types.IsolationProcess,
-			DefaultNetworkPolicy: &types.NetworkPolicy{Mode: types.NetworkModeAllowAll},
-			WarmPoolSize:         1,
+			DefaultIsolation: types.IsolationProcess,
+			WarmPoolSize:     1,
 		})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
 		defer mgr.Close(context.Background())
 
+		if mgr.DefaultNetworkMode() != types.NetworkModeAllowAll {
+			t.Fatalf("expected omitted DefaultNetworkPolicy to default to allow_all, got %q", mgr.DefaultNetworkMode())
+		}
 		waitForWarmPoolReady(t, mgr, 1)
 
 		// Legacy enable_network=true resolves to allow_all, matching default allow_all warm pool.
@@ -626,8 +628,9 @@ func TestWarmPoolMatchesDefaultNetworkPolicy(t *testing.T) {
 	t.Run("default_none", func(t *testing.T) {
 		rt := newFakeRuntime()
 		mgr, err := New(rt, newFakeImageProvider(), Config{
-			DefaultIsolation: types.IsolationProcess,
-			WarmPoolSize:     1,
+			DefaultIsolation:     types.IsolationProcess,
+			DefaultNetworkPolicy: &types.NetworkPolicy{Mode: types.NetworkModeNone},
+			WarmPoolSize:         1,
 		})
 		if err != nil {
 			t.Fatalf("New: %v", err)

@@ -116,7 +116,7 @@ LockAway 内置官方 MCP（Model Context Protocol）服务端（实现名：`lo
 | `env` | map[string]string | 否 | 默认环境变量 |
 | `mounts` | MountSpec[] | 否 | 初始目录挂载列表（`host_path`、`container_path`、`read_only`） |
 | `enable_network` | bool | 否 | 快捷开启 NAT 网络（等价于 `network_policy.mode="allow_all"`） |
-| `network_policy` | NetworkPolicy | 否 | 细粒度网络控制：`mode`（`none`/`allow_all`/`denylist`/`allowlist`）、`allow_domains`、`deny_domains`、`allow_cidrs`、`deny_cidrs`、`allow_ports`、`deny_ports`、`block_private_net`、`upstream_dns` |
+| `network_policy` | NetworkPolicy | 否 | 细粒度网络控制：`mode`（`allow_all` 默认 / `denylist` / `allowlist` / `none`）、`allow_domains`、`deny_domains`、`allow_cidrs`、`deny_cidrs`、`allow_ports`、`deny_ports`、`block_private_net`、`upstream_dns` |
 | `enable_gpu` | bool | 否 | 映射宿主机 WDDM GPU（Process 隔离） |
 
 - **返回**：`EnvInfo`（含 `id`、`name`、`isolation`、`status`、`container_ip`、`mounts`、`network_policy`、`expires_at` 等）。

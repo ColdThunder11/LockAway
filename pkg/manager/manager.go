@@ -272,8 +272,8 @@ func (m *Manager) CreateEnv(ctx context.Context, req types.CreateEnvRequest) (*t
 	enableGPU := req.EnableGPU || m.cfg.DefaultEnableGPU
 
 	rawNetPolicy := req.NetworkPolicy
-	if rawNetPolicy == nil && !req.EnableNetwork && m.cfg.DefaultNetworkPolicy != nil {
-		rawNetPolicy = m.cfg.DefaultNetworkPolicy
+	if rawNetPolicy == nil && !req.EnableNetwork && m.defaultNetPolicy != nil {
+		rawNetPolicy = m.defaultNetPolicy
 	}
 	effNetPolicy, err := netpolicy.ResolveEffectivePolicy(req.EnableNetwork, rawNetPolicy)
 	if err != nil {
@@ -1866,7 +1866,7 @@ func (m *Manager) DefaultShell() types.ShellType {
 // DefaultNetworkMode returns the manager's configured default network access mode.
 func (m *Manager) DefaultNetworkMode() types.NetworkMode {
 	if m.defaultNetPolicy == nil || m.defaultNetPolicy.Mode == "" {
-		return types.NetworkModeNone
+		return types.NetworkModeAllowAll
 	}
 	return m.defaultNetPolicy.Mode
 }

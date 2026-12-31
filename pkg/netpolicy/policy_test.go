@@ -66,12 +66,16 @@ func TestAllowDomainQuery(t *testing.T) {
 
 func TestResolveEffectivePolicy(t *testing.T) {
 	p, err := ResolveEffectivePolicy(false, nil)
-	if err != nil || p.Mode != types.NetworkModeNone {
-		t.Fatalf("expected none, got %+v err=%v", p, err)
+	if err != nil || p.Mode != types.NetworkModeAllowAll {
+		t.Fatalf("expected default allow_all, got %+v err=%v", p, err)
 	}
 	p, err = ResolveEffectivePolicy(true, nil)
 	if err != nil || p.Mode != types.NetworkModeAllowAll {
 		t.Fatalf("expected allow_all, got %+v err=%v", p, err)
+	}
+	p, err = ResolveEffectivePolicy(false, &types.NetworkPolicy{Mode: types.NetworkModeNone})
+	if err != nil || p.Mode != types.NetworkModeNone {
+		t.Fatalf("expected explicit none, got %+v err=%v", p, err)
 	}
 	p, err = ResolveEffectivePolicy(false, &types.NetworkPolicy{
 		AllowDomains: []string{"*.GitHub.com."},
@@ -116,15 +120,15 @@ func TestIsIPDenied(t *testing.T) {
 }
 
 func TestEqual(t *testing.T) {
-	// nil and explicit Mode=none are equivalent, and extra fields under Mode=none are ignored.
-	if !Equal(nil, &types.NetworkPolicy{Mode: types.NetworkModeNone}) {
-		t.Fatal("expected nil == Mode=none")
+	// nil and explicit Mode=allow_all are equivalent (default is allow_all), and extra fields under Mode=none are ignored.
+	if !Equal(nil, &types.NetworkPolicy{Mode: types.NetworkModeAllowAll}) {
+		t.Fatal("expected nil == Mode=allow_all")
 	}
 	if !Equal(&types.NetworkPolicy{Mode: types.NetworkModeNone}, &types.NetworkPolicy{Mode: types.NetworkModeNone, BlockPrivateNet: true, MaxOutboundBandwidthBytes: 1024}) {
 		t.Fatal("expected two Mode=none policies to be equal regardless of unused fields")
 	}
-	if Equal(nil, &types.NetworkPolicy{Mode: types.NetworkModeAllowAll}) {
-		t.Fatal("expected none != allow_all")
+	if Equal(nil, &types.NetworkPolicy{Mode: types.NetworkModeNone}) {
+		t.Fatal("expected allow_all != none")
 	}
 
 	// Semantic equality ignores domain case/trailing dot/order/duplicates, CIDR shorthand, and port order.

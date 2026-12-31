@@ -96,7 +96,7 @@
 
 ## 5. 细粒度网络访问控制约定（`pkg/netpolicy`）
 
-支持四种模式：`none`（默认，无虚拟网卡）、`allow_all`、`denylist`、`allowlist`。
+支持四种模式：`allow_all`（默认，完全放行）、`denylist`、`allowlist`、`none`（完全断网，无虚拟网卡）。
 
 ### 5.1 内置 DNS 拦截器
 

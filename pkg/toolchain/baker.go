@@ -160,6 +160,10 @@ func (b *Baker) Bake(ctx context.Context, req types.BakeImageRequest) (*types.Ba
 		})
 	}
 
+	var bakeNetPolicy *types.NetworkPolicy
+	if !req.EnableNetwork {
+		bakeNetPolicy = &types.NetworkPolicy{Mode: types.NetworkModeNone}
+	}
 	provisionImg := *baseImg
 	provisionImg.CimPath = "" // ExportLayer requires wcifs parent layers for clean diff transport export.
 	handle, err := b.rt.Create(ctx, runtime.CreateOptions{
@@ -169,6 +173,7 @@ func (b *Baker) Bake(ctx context.Context, req types.BakeImageRequest) (*types.Ba
 		Hostname:      "lockaway-bake",
 		Mounts:        mounts,
 		EnableNetwork: req.EnableNetwork,
+		NetworkPolicy: bakeNetPolicy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start provisioning container: %w", err)

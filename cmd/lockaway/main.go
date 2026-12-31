@@ -182,7 +182,7 @@ type networkFlags struct {
 
 func registerNetworkFlags(fs *flag.FlagSet) *networkFlags {
 	return &networkFlags{
-		mode:            fs.String("net-mode", "", "Network access mode: none (default), allow_all, denylist, or allowlist"),
+		mode:            fs.String("net-mode", "", "Network access mode: allow_all (default), denylist, allowlist, or none"),
 		allowDomains:    fs.String("allow-domains", "", "Comma-separated allowed domains (supports wildcards like *.github.com; used in allowlist mode)"),
 		denyDomains:     fs.String("deny-domains", "", "Comma-separated denied domains (supports wildcards; used in denylist/allowlist mode)"),
 		allowCIDRs:      fs.String("allow-cidrs", "", "Comma-separated allowed IPv4 CIDRs or IPs (used in allowlist mode)"),
@@ -247,10 +247,13 @@ func (nf *networkFlags) buildPolicy(legacyEnableNet bool) (*types.NetworkPolicy,
 		return nil, nil
 	}
 	if mode == "" {
-		if len(splitCSV(*nf.allowDomains)) > 0 || len(splitCSV(*nf.allowCIDRs)) > 0 || len(allowPorts) > 0 {
+		switch {
+		case len(splitCSV(*nf.allowDomains)) > 0 || len(splitCSV(*nf.allowCIDRs)) > 0 || len(allowPorts) > 0:
 			mode = types.NetworkModeAllowlist
-		} else {
+		case len(splitCSV(*nf.denyDomains)) > 0 || len(splitCSV(*nf.denyCIDRs)) > 0 || len(denyPorts) > 0:
 			mode = types.NetworkModeDenylist
+		default:
+			mode = types.NetworkModeAllowAll
 		}
 	}
 

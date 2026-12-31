@@ -105,7 +105,7 @@
   "default_image": "lockaway/servercore-dev:latest",
   "default_isolation": "process",
   "default_shell": "powershell",
-  "default_network_mode": "none",
+  "default_network_mode": "allow_all",
   "warm_pool_size": 1,
   "warm_pool_ready": 1,
   "async_destroy": true
@@ -160,7 +160,7 @@
 
 - `lifecycle`：`persistent`（默认）或 `ephemeral`。
 - `ttl_seconds`：`0` 使用服务端默认值，`< 0` 永不空闲过期。
-- `network_policy.mode`：`none`（默认）| `allow_all` | `denylist` | `allowlist`；未传 `network_policy` 且 `enable_network: true` 时等价于 `allow_all`。
+- `network_policy.mode`：`allow_all`（默认）| `denylist` | `allowlist` | `none`；未传 `network_policy` 时继承服务端默认网络策略（默认 `allow_all`），若服务端配置为 `--net-mode none` 且请求显式传 `enable_network: true` 则等价于 `allow_all`。
 
 响应：`201 Created`，返回 `EnvInfo`：
 
