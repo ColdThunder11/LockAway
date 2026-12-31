@@ -53,7 +53,27 @@ func (s *Store) cleanupCimLayer(ctx context.Context, cimPath, metaDir string) {
 	if _, err := os.Stat(cimPath); err == nil {
 		_ = cimfs.DestroyCim(ctx, cimPath)
 	}
+	cleanStaleCimTempFiles(s.CimLayersDir())
 	_ = os.RemoveAll(metaDir)
+}
+
+// cleanStaleCimTempFiles removes leftover cim-*.tmp staging files created by
+// Windows cimfs.dll when a previous CIM write aborted mid-stream. If left behind,
+// cimfs.dll fails subsequent CimCreateFile calls with ERROR_FILE_EXISTS.
+func cleanStaleCimTempFiles(cimDir string) {
+	entries, err := os.ReadDir(cimDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := strings.ToLower(e.Name())
+		if strings.HasPrefix(name, "cim-") && strings.HasSuffix(name, ".tmp") {
+			_ = os.Remove(filepath.Join(cimDir, e.Name()))
+		}
+	}
 }
 
 // EnsureImageCim ensures that an upstream OCI image has Forked CimFS layers on disk.
@@ -165,6 +185,7 @@ func importLayerDual(ctx context.Context, r io.Reader, wantWCIFS bool, wcifsPath
 // by any registered image in the local store.
 func (s *Store) pruneUnusedCimLayers(ctx context.Context, usedIDs map[string]bool) int {
 	pruned := 0
+	cleanStaleCimTempFiles(s.CimLayersDir())
 	if entries, err := os.ReadDir(s.CimLayersDir()); err == nil {
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".cim") {
