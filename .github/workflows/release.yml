@@ -37,7 +37,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           go vet ./...
-          go test -count=1 ./...
+          go test -count 1 ./...
 
       - name: Build release binaries
         env:
@@ -49,7 +49,7 @@ jobs:
           foreach ($arch in @("amd64", "arm64")) {
             $env:GOARCH = $arch
             $out = "dist/lockaway-windows-$arch.exe"
-            go build -trimpath -ldflags="-s -w" -o $out ./cmd/lockaway
+            go build -trimpath "-ldflags=-s -w" -o $out ./cmd/lockaway
           }
           Get-ChildItem dist/lockaway-windows-*.exe | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
