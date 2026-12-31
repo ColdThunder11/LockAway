@@ -14,18 +14,18 @@ import (
 const CacheMountPath = `C:\lockaway-cache`
 
 const (
-	defaultPythonVersion = "3.12.10"
+	defaultPythonVersion = "3.15.3"
 	defaultUVVersion     = "0.14.0"
-	defaultNodeVersion   = "22.14.0"
-	defaultPnpmVersion   = "12.30.1"
-	defaultDotnetVersion = "8.0.406"
-	defaultGitVersion    = "2.48.1"
-	defaultGoVersion     = "1.24.1"
-	defaultPwshVersion   = "7.7.1"
+	defaultNodeVersion   = "26.15.1"
+	defaultPnpmVersion   = "12.31.0"
+	defaultDotnetVersion = "10.0.405"
+	defaultGitVersion    = "2.56.1.2"
+	defaultGoVersion     = "1.27.5"
+	defaultPwshVersion   = "7.6.11"
 	defaultMSVCVersion   = "2022"
 	defaultRustVersion   = "1.101.0"
-	defaultJavaVersion   = "21"
-	defaultMavenVersion  = "3.9.9"
+	defaultJavaVersion   = "25"
+	defaultMavenVersion  = "3.9.16"
 )
 
 // DownloadAsset describes a single official installer or archive cached on the host.
@@ -198,16 +198,20 @@ if (Test-Path $pnpmStaging) { Remove-Item -Recurse -Force $pnpmStaging }
 		info: types.ToolRecipeInfo{
 			Name:           "dotnet",
 			DefaultVersion: defaultDotnetVersion,
-			Description:    ".NET SDK (x64) with CLI and runtime (supports e.g. dotnet@8.0.406 or dotnet@9.0.200)",
+			Description:    ".NET SDK (x64) with CLI and runtime (default: .NET 10 LTS; supports e.g. dotnet@10, dotnet@11, dotnet@9, dotnet@8)",
 			InstallDir:     `C:\tools\dotnet`,
 			VerifyCommand:  `dotnet --version`,
 		},
 		build: func(version string) (ResolvedTool, error) {
 			switch strings.TrimSpace(version) {
-			case "", "8", "8.0":
+			case "", "10", "10.0":
 				version = defaultDotnetVersion
+			case "11", "11.0":
+				version = "11.0.101"
 			case "9", "9.0":
-				version = "9.0.200"
+				version = "9.0.321"
+			case "8", "8.0":
+				version = "8.0.428"
 			}
 			fileName := fmt.Sprintf("dotnet-sdk-%s-win-x64.zip", version)
 			archive := filepath.Join(CacheMountPath, fileName)
@@ -257,6 +261,11 @@ New-Item -ItemType Directory -Force -Path $target | Out-Null
 			}
 			version = strings.TrimPrefix(version, "v")
 			fileName := fmt.Sprintf("Git-%s-64-bit.exe", version)
+			tag := fmt.Sprintf("v%s.windows.1", version)
+			if strings.Count(version, ".") == 3 {
+				lastDot := strings.LastIndex(version, ".")
+				tag = fmt.Sprintf("v%s.windows.%s", version[:lastDot], version[lastDot+1:])
+			}
 			installer := filepath.Join(CacheMountPath, fileName)
 			script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -277,7 +286,7 @@ if (-not (Test-Path 'C:\tools\git\bin\bash.exe')) { throw 'Git for Windows insta
 				Downloads: []DownloadAsset{
 					{
 						Label:       "git@" + version,
-						DownloadURL: fmt.Sprintf("https://github.com/git-for-windows/git/releases/download/v%s.windows.1/%s", version, fileName),
+						DownloadURL: fmt.Sprintf("https://github.com/git-for-windows/git/releases/download/%s/%s", tag, fileName),
 						ArchiveName: fileName,
 					},
 				},
@@ -383,7 +392,7 @@ New-Item -ItemType Directory -Force -Path $target | Out-Null
 		info: types.ToolRecipeInfo{
 			Name:           "msvc",
 			DefaultVersion: defaultMSVCVersion,
-			Description:    "Visual Studio 2022 Build Tools (MSVC v143 14.44 + MSBuild + Windows 11 SDK 26100 + vswhere; supports Python 3.12, Node 22 node-gyp, and Rust)",
+			Description:    "Visual Studio 2022 Build Tools (MSVC v143 14.44 + MSBuild + Windows 11 SDK 26100 + vswhere; supports Python, Node node-gyp, and Rust)",
 			InstallDir:     `C:\BuildTools`,
 			VerifyCommand:  `cmd /c "cl 2>&1" | Select-Object -First 1; msbuild -version -nologo`,
 		},
@@ -656,6 +665,9 @@ var toolAliases = map[string]string{
 	"uv":          "python",
 	".net":        "dotnet",
 	"dotnet8":     "dotnet",
+	"dotnet9":     "dotnet",
+	"dotnet10":    "dotnet",
+	"dotnet11":    "dotnet",
 	"golang":      "go",
 	"powershell":  "pwsh",
 	"powershell7": "pwsh",
