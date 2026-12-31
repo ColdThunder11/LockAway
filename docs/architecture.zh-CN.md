@@ -85,7 +85,7 @@
 - **环境标识（`env_id` / `name`）**：
   - 自动生成 ID 格式：`la-<16位hex>`。
   - 可选自定义 `name`：长度 `<= 64`，须以 ASCII 字母或数字开头，允许 `[a-zA-Z0-9._-]`，全局唯一（大小写不敏感）。所有按环境操作的 API/MCP 均可直接传入 `id` 或 `name`。
-- **启动级隔离锁定与默认 Shell 配置**：`serve` 与 `mcp` 模式下隔离级别由启动参数 `--isolation`（或环境变量 `LOCKAWAY_ISOLATION`）统一锁定，HTTP API 与 MCP 请求体中的 `isolation` 字段会被忽略；同时支持通过 `--default-shell`（或 `LOCKAWAY_DEFAULT_SHELL`，支持 `powershell` / `pwsh` / `cmd` / `gitbash`（别名 `bash`）/ `raw`）设置未指定 `shell` 时的全局默认解释器（`gitbash` 使用 `bash.exe --noprofile --norc -c "source <(printf %s <utf8-base64> | base64 -d)"` 忠实透传多行脚本、引号、UTF-8、工作目录、退出码与 `stdin`；`toolchain` 的 `git` 配方已升级为 PortableGit 并自动将 `C:\tools\git\bin` 加入 `PATH`）。
+- **启动级隔离锁定与默认 Shell 配置**：`serve` 与 `mcp` 模式下隔离级别由启动参数 `--isolation`（或环境变量 `LOCKAWAY_ISOLATION`）统一锁定，HTTP API 与 MCP 请求体中的 `isolation` 字段会被忽略；同时支持通过 `--default-shell`（或 `LOCKAWAY_DEFAULT_SHELL`，支持 `powershell` / `pwsh` / `cmd` / `gitbash`（别名 `bash`）/ `raw`）设置未指定 `shell` 时的全局默认解释器（`gitbash` 使用 `bash.exe --noprofile --norc -c "source <(printf %s <utf8-base64> | base64 -d)"` 忠实透传多行脚本、引号、UTF-8、工作目录、退出码与 `stdin`；`toolchain` 的 `git` 配方使用官方 Git for Windows 静默安装包并自动将 `C:\tools\git\cmd` 与 `C:\tools\git\bin` 加入 `PATH`）。
 - **预热池（Warm Pool）命中条件与并发补池**：预热容器按服务端默认镜像、默认隔离级别、默认 GPU、默认资源限额及默认网络策略（含 `--net-mode` / `--allow-domains` / `--deny-domains` / `--block-private-net` / `--net-bandwidth-max` 等）提前创建就绪。请求未指定自定义 `hostname`、`gpu_device_ids`，且生效镜像、隔离级别、GPU、资源限额与归一化后的网络策略（含显式传入与默认策略语义等价的 `enable_network` / `network_policy`）均与预热规格一致时直接命中预热池并按最多 4 路并发异步补充池容量；若请求附带 `mounts`，命中后自动通过 `DynamicMountHandle.MountDir` 零停机热挂目录（挂载失败则清理并回退冷创建）。
 - **快速销毁**：普通 `Destroy` 路径在释放常驻 Helper 后直接调用 HCS v2 `Terminate`（免去常规销毁时无意义的 5 秒优雅关机等待），仅 `ExportLayerTar`（`bake` 导出层）保留 30 秒优雅 `Shutdown` 以确保文件系统落盘完整。
 - **暂停/恢复、网络热更新与实时统计**：

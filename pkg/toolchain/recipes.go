@@ -247,7 +247,7 @@ New-Item -ItemType Directory -Force -Path $target | Out-Null
 		info: types.ToolRecipeInfo{
 			Name:           "git",
 			DefaultVersion: defaultGitVersion,
-			Description:    "Git for Windows (PortableGit x64) with Git CLI and Git Bash (bash.exe)",
+			Description:    "Git for Windows (x64) official installer with Git CLI and Git Bash (bash.exe)",
 			InstallDir:     `C:\tools\git`,
 			VerifyCommand:  `git --version; bash --version`,
 		},
@@ -256,17 +256,20 @@ New-Item -ItemType Directory -Force -Path $target | Out-Null
 				version = defaultGitVersion
 			}
 			version = strings.TrimPrefix(version, "v")
-			fileName := fmt.Sprintf("PortableGit-%s-64-bit.7z.exe", version)
-			archive := filepath.Join(CacheMountPath, fileName)
+			fileName := fmt.Sprintf("Git-%s-64-bit.exe", version)
+			installer := filepath.Join(CacheMountPath, fileName)
 			script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $target = 'C:\tools\git'
 if (Test-Path $target) { Remove-Item -Recurse -Force $target }
-New-Item -ItemType Directory -Force -Path $target | Out-Null
-$p = Start-Process -FilePath '%s' -ArgumentList '-y','-gm2','-nr','-oC:\tools\git' -Wait -PassThru
-if ($p.ExitCode -ne 0) { throw "PortableGit extraction failed with exit code $($p.ExitCode)" }
-if (-not (Test-Path 'C:\tools\git\bin\bash.exe')) { throw 'PortableGit extraction did not produce C:\tools\git\bin\bash.exe' }
-`, archive)
+# Git for Windows' Inno Setup CanWriteToDirectory check silently falls back to
+# %%LOCALAPPDATA%%\Programs\Git when two or more parent directories do not exist yet.
+New-Item -ItemType Directory -Force -Path 'C:\tools' | Out-Null
+$p = Start-Process -FilePath '%s' -ArgumentList '/VERYSILENT','/NORESTART','/NOCANCEL','/SP-','/NOICONS','/CLOSEAPPLICATIONS','/ALLUSERS','/DIR=C:\tools\git' -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Git for Windows installer failed with exit code $($p.ExitCode)" }
+if (-not (Test-Path 'C:\tools\git\cmd\git.exe')) { throw 'Git for Windows install did not produce C:\tools\git\cmd\git.exe' }
+if (-not (Test-Path 'C:\tools\git\bin\bash.exe')) { throw 'Git for Windows install did not produce C:\tools\git\bin\bash.exe' }
+`, installer)
 			return ResolvedTool{
 				Name:    "git",
 				Version: version,
