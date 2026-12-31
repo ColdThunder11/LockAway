@@ -1,6 +1,8 @@
-English | [简体中文](architecture.zh-CN.md)
+<h1 align="center">LockAway Architecture &amp; Technical Conventions</h1>
 
-# LockAway Architecture & Technical Conventions
+<p align="center">
+  English | <a href="architecture.zh-CN.md">简体中文</a>
+</p>
 
 This document describes the core architecture, native Windows API conventions, isolation and storage mechanisms, network access control policies, and concurrency/cleanup rules of LockAway (Go module: `github.com/coldthunder11/lockaway`).
 

@@ -1,6 +1,8 @@
-English | [简体中文](http-api.zh-CN.md)
+<h1 align="center">LockAway HTTP API Specification</h1>
 
-# LockAway HTTP API Specification
+<p align="center">
+  English | <a href="http-api.zh-CN.md">简体中文</a>
+</p>
 
 This document specifies all HTTP REST, Server-Sent Events (SSE), and WebSocket endpoints exposed by `lockaway serve` (and the persistent Windows Service mode), reachable over local TCP (`http://127.0.0.1:8080`) and/or the kernel DACL-protected Windows Named Pipe (`\\.\pipe\lockaway`).
 

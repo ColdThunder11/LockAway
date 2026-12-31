@@ -1,6 +1,8 @@
-[English](README.md) | 简体中文
+<h1 align="center">LockAway</h1>
 
-# LockAway
+<p align="center">
+  <a href="README.md">English</a> | 简体中文
+</p>
 
 基于 **Windows 原生 HCS v2** 的 Go 多容器沙箱引擎，提供在独立 Windows `servercore` 容器环境中执行 Shell 的能力。
 

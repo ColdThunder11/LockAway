@@ -1,6 +1,8 @@
-English | [简体中文](README.zh-CN.md)
+<h1 align="center">LockAway</h1>
 
-# LockAway
+<p align="center">
+  English | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
 A native **Windows HCS v2** multi-container sandbox engine written in Go, providing isolated Windows `servercore` container environments for shell execution.
 

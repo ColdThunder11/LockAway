@@ -1,6 +1,8 @@
-[English](installation.md) | 简体中文
+<h1 align="center">LockAway 安装与使用指南</h1>
 
-# LockAway 安装与使用指南
+<p align="center">
+  <a href="installation.md">English</a> | 简体中文
+</p>
 
 本文档介绍 LockAway 的宿主机环境准备、编译/获取二进制、拉取与烘焙镜像、Windows 常驻服务部署、网络访问控制、MCP / Go SDK 接入以及测试方式。
 

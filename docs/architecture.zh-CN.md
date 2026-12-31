@@ -1,6 +1,8 @@
-[English](architecture.md) | 简体中文
+<h1 align="center">LockAway 技术实现约定</h1>
 
-# LockAway 技术实现约定
+<p align="center">
+  <a href="architecture.md">English</a> | 简体中文
+</p>
 
 本文档记录 LockAway（模块路径：`github.com/coldthunder11/lockaway`）的核心架构、Windows 原生接口调用约定、隔离与存储机制、网络控制策略以及并发与清理规范。
 

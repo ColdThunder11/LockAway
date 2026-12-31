@@ -1,6 +1,8 @@
-[English](mcp-tools.md) | 简体中文
+<h1 align="center">LockAway MCP 工具参考</h1>
 
-# LockAway MCP 工具参考
+<p align="center">
+  <a href="mcp-tools.md">English</a> | 简体中文
+</p>
 
 LockAway 内置官方 MCP（Model Context Protocol）服务端（实现名：`lockaway`，版本：`0.1.0`），共提供 **27 个工具**，供 AI Agent 直接操作隔离的 Windows 容器沙箱。
 

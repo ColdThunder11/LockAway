@@ -1,6 +1,8 @@
-English | [简体中文](mcp-tools.zh-CN.md)
+<h1 align="center">LockAway MCP Tools Reference</h1>
 
-# LockAway MCP Tools Reference
+<p align="center">
+  English | <a href="mcp-tools.zh-CN.md">简体中文</a>
+</p>
 
 LockAway includes a built-in official Model Context Protocol (MCP) server (implementation: `lockaway`, version: `0.1.0`) exposing **27 tools** so AI agents can directly operate isolated Windows container sandboxes.
 

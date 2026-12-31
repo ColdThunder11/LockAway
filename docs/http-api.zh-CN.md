@@ -1,6 +1,8 @@
-[English](http-api.md) | 简体中文
+<h1 align="center">LockAway HTTP API 规范</h1>
 
-# LockAway HTTP API 规范
+<p align="center">
+  <a href="http-api.md">English</a> | 简体中文
+</p>
 
 本文档定义 `lockaway serve`（及常驻 Windows 服务模式）暴露的全部 HTTP REST API、SSE 流式与 WebSocket 接口（支持监听本地 TCP `http://127.0.0.1:8080` 及受 Windows 内核 DACL 保护的命名管道 `\\.\pipe\lockaway`）。
 

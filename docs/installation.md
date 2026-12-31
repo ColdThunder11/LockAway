@@ -1,6 +1,8 @@
-English | [简体中文](installation.zh-CN.md)
+<h1 align="center">LockAway Installation &amp; Usage Guide</h1>
 
-# LockAway Installation & Usage Guide
+<p align="center">
+  English | <a href="installation.zh-CN.md">简体中文</a>
+</p>
 
 This guide covers host prerequisites, building or downloading the binary, pulling and baking Windows container images, deploying the persistent Windows Service, configuring network policies, integrating with MCP / Go SDK, and running tests.
 
