@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet & Unit tests
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build release binaries
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          foreach ($arch in @("amd64", "arm64")) {
+            $env:GOARCH = $arch
+            $out = "dist/lockaway-windows-$arch.exe"
+            go build -trimpath -ldflags="-s -w" -o $out ./cmd/lockaway
+          }
+          Get-ChildItem dist/lockaway-windows-*.exe | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding utf8 dist/checksums.txt
+          Get-Content dist/checksums.txt
+
+      - name: Smoke test CLI (amd64)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./dist/lockaway-windows-amd64.exe help | Out-Null
+          ./dist/lockaway-windows-amd64.exe tools | Select-Object -First 5
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/lockaway-windows-amd64.exe
+            dist/lockaway-windows-arm64.exe
+            dist/checksums.txt

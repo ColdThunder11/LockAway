@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Test & Build (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify Go modules
+        run: go mod verify
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit tests
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -coverprofile=coverage.out ./...
+
+      - name: Race detector tests
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          if (Get-Command gcc -ErrorAction SilentlyContinue) {
+            go test -race -count=1 ./...
+          } else {
+            Write-Warning "gcc not found on runner PATH; skipping -race pass"
+          }
+
+      - name: Build Windows binaries (amd64 & arm64)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $env:GOARCH = "amd64"
+          go build -trimpath -ldflags="-s -w" -o dist/lockaway-windows-amd64.exe ./cmd/lockaway
+          $env:GOARCH = "arm64"
+          go build -trimpath -ldflags="-s -w" -o dist/lockaway-windows-arm64.exe ./cmd/lockaway
+
+      - name: Smoke test CLI (amd64)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./dist/lockaway-windows-amd64.exe help | Out-Null
+          ./dist/lockaway-windows-amd64.exe tools
+
+      - name: Generate SHA256 checksums
+        run: |
+          Get-ChildItem dist/lockaway-windows-*.exe | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding utf8 dist/checksums.txt
+          Get-Content dist/checksums.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lockaway-windows-${{ github.sha }}
+          path: |
+            dist/lockaway-windows-*.exe
+            dist/checksums.txt
+          retention-days: 7

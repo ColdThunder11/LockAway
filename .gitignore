@@ -1,0 +1,37 @@
+# Local LockAway runtime data, container layers, sandboxes, and disks
+.lockaway/
+*.vhdx
+*.cim
+
+# Logs and local service state
+log/
+*.log
+service.log*
+service.json
+
+# Compiled binaries, build outputs, backups, and test artifacts
+bin/
+dist/
+*.exe
+*.exe~
+*~
+*.dll
+*.test
+*.out
+coverage.txt
+coverage.out
+*.prof
+
+# Local secrets and config overrides
+.env
+.env.*
+*.local.yaml
+*.local.yml
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
