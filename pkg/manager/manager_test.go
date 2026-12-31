@@ -168,6 +168,18 @@ func (r *fakeRuntime) Create(_ context.Context, opts runtime.CreateOptions) (run
 	return h, nil
 }
 
+func (r *fakeRuntime) getHandle(id string) *fakeHandle {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.handles[id]
+}
+
+func (h *fakeHandle) isDestroyed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.destroyed
+}
+
 func (r *fakeRuntime) CleanupOrphans(_ context.Context) (int, error) { return 0, nil }
 
 func TestPersistentAndEphemeralLifecycles(t *testing.T) {
@@ -217,7 +229,7 @@ func TestPersistentAndEphemeralLifecycles(t *testing.T) {
 	}
 
 	// Verify env var merging.
-	hProc := rt.handles[envProc.ID]
+	hProc := rt.getHandle(envProc.ID)
 	if hProc.execs[0].Env["ROLE"] != "builder" || hProc.execs[0].Env["STEP"] != "1" {
 		t.Fatalf("unexpected merged env: %#v", hProc.execs[0].Env)
 	}
@@ -230,7 +242,7 @@ func TestPersistentAndEphemeralLifecycles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exec 2: %v", err)
 	}
-	if !res2.Destroyed || !hProc.destroyed {
+	if !res2.Destroyed || !hProc.isDestroyed() {
 		t.Fatal("expected envProc to be destroyed after DestroyAfter=true")
 	}
 
@@ -245,7 +257,7 @@ func TestPersistentAndEphemeralLifecycles(t *testing.T) {
 	if !ephRes.Destroyed {
 		t.Fatal("expected ephemeral result to report Destroyed=true")
 	}
-	if !rt.handles[ephRes.EnvID].destroyed {
+	if !rt.getHandle(ephRes.EnvID).isDestroyed() {
 		t.Fatal("expected ephemeral container handle to be destroyed")
 	}
 
@@ -279,7 +291,7 @@ func TestIdleTTLReaping(t *testing.T) {
 	if _, err := mgr.GetEnv(env.ID); !errors.Is(err, ErrEnvNotFound) {
 		t.Fatalf("expected expired env to be reaped, got err=%v", err)
 	}
-	if !rt.handles[env.ID].destroyed {
+	if !rt.getHandle(env.ID).isDestroyed() {
 		t.Fatal("expected handle Destroy to be invoked by reaper")
 	}
 }
@@ -497,7 +509,7 @@ func TestWarmPoolMatchesDefaultNetworkPolicy(t *testing.T) {
 		if !env1.FromWarmPool {
 			t.Fatal("expected default request to hit warm pool")
 		}
-		h1 := rt.handles[env1.ID]
+		h1 := rt.getHandle(env1.ID)
 		if !h1.createOpts.EnableNetwork || h1.createOpts.NetworkPolicy == nil || h1.createOpts.NetworkPolicy.Mode != types.NetworkModeAllowlist {
 			t.Fatalf("expected warm container to be created with allowlist policy, got %+v", h1.createOpts)
 		}
@@ -750,6 +762,12 @@ func (r *fakeFullRuntime) Create(_ context.Context, opts runtime.CreateOptions) 
 	return h, nil
 }
 
+func (r *fakeFullRuntime) getHandle(id string) *fakeFullHandle {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.handles[id]
+}
+
 func (r *fakeFullRuntime) CleanupOrphans(_ context.Context) (int, error) { return 0, nil }
 
 func TestWarmPoolHotMountAndLifecycleFeatures(t *testing.T) {
@@ -782,9 +800,12 @@ func TestWarmPoolHotMountAndLifecycleFeatures(t *testing.T) {
 	if !env1.FromWarmPool {
 		t.Fatal("expected request with mounts to hit warm pool via hot-mount")
 	}
-	h1 := rt.handles[env1.ID]
-	if len(h1.mounts) != 1 || h1.mounts[0].ContainerPath != `C:\Code` || !h1.mounts[0].ReadOnly {
-		t.Fatalf("expected hot-mounted C:\\Code (ro=true), got %+v", h1.mounts)
+	h1 := rt.getHandle(env1.ID)
+	h1.mu.Lock()
+	mounts1 := append([]types.MountSpec(nil), h1.mounts...)
+	h1.mu.Unlock()
+	if len(mounts1) != 1 || mounts1[0].ContainerPath != `C:\Code` || !mounts1[0].ReadOnly {
+		t.Fatalf("expected hot-mounted C:\\Code (ro=true), got %+v", mounts1)
 	}
 
 	// 2. Stats returns live metrics populated with env metadata.
@@ -798,15 +819,21 @@ func TestWarmPoolHotMountAndLifecycleFeatures(t *testing.T) {
 
 	// 3. Pause blocks Exec with ErrEnvPaused; Resume restores Running and Exec succeeds.
 	pausedInfo, err := mgr.PauseEnv(context.Background(), "warm-with-mount")
-	if err != nil || pausedInfo.Status != types.StatusPaused || !h1.paused {
-		t.Fatalf("PauseEnv failed: info=%+v err=%v paused=%v", pausedInfo, err, h1.paused)
+	h1.mu.Lock()
+	pausedAfterPause := h1.paused
+	h1.mu.Unlock()
+	if err != nil || pausedInfo.Status != types.StatusPaused || !pausedAfterPause {
+		t.Fatalf("PauseEnv failed: info=%+v err=%v paused=%v", pausedInfo, err, pausedAfterPause)
 	}
 	if _, err := mgr.Exec(context.Background(), "warm-with-mount", types.ExecRequest{Command: "echo hi"}); !errors.Is(err, ErrEnvPaused) {
 		t.Fatalf("expected ErrEnvPaused on Exec while paused, got %v", err)
 	}
 	resumedInfo, err := mgr.ResumeEnv(context.Background(), "warm-with-mount")
-	if err != nil || resumedInfo.Status != types.StatusRunning || h1.paused {
-		t.Fatalf("ResumeEnv failed: info=%+v err=%v paused=%v", resumedInfo, err, h1.paused)
+	h1.mu.Lock()
+	pausedAfterResume := h1.paused
+	h1.mu.Unlock()
+	if err != nil || resumedInfo.Status != types.StatusRunning || pausedAfterResume {
+		t.Fatalf("ResumeEnv failed: info=%+v err=%v paused=%v", resumedInfo, err, pausedAfterResume)
 	}
 	if _, err := mgr.Exec(context.Background(), "warm-with-mount", types.ExecRequest{Command: "echo ok"}); err != nil {
 		t.Fatalf("Exec after resume failed: %v", err)
@@ -837,7 +864,10 @@ func TestWarmPoolHotMountAndLifecycleFeatures(t *testing.T) {
 	mgr.mu.Lock()
 	pooledID := mgr.pool[0].id
 	mgr.mu.Unlock()
-	rt.handles[pooledID].mountErr = errors.New("simulated hot mount failure")
+	pooledHandle := rt.getHandle(pooledID)
+	pooledHandle.mu.Lock()
+	pooledHandle.mountErr = errors.New("simulated hot mount failure")
+	pooledHandle.mu.Unlock()
 
 	envFallback, err := mgr.CreateEnv(context.Background(), types.CreateEnvRequest{
 		Name: "fallback-cold",
@@ -851,7 +881,7 @@ func TestWarmPoolHotMountAndLifecycleFeatures(t *testing.T) {
 	if envFallback.FromWarmPool {
 		t.Fatal("expected failed hot-mount to fall back to cold create (FromWarmPool=false)")
 	}
-	if !rt.handles[pooledID].destroyed {
+	if !pooledHandle.isDestroyed() {
 		t.Fatal("expected failed warm pool container to be destroyed on fallback")
 	}
 }
@@ -885,7 +915,7 @@ func TestDefaultShellGitBash(t *testing.T) {
 		t.Fatalf("Exec override shell: %v", err)
 	}
 
-	h := rt.handles[env.ID]
+	h := rt.getHandle(env.ID)
 	if len(h.execs) != 2 {
 		t.Fatalf("expected 2 execs, got %d", len(h.execs))
 	}
@@ -1032,7 +1062,7 @@ func TestDefaultReuseShellForwarding(t *testing.T) {
 	if _, err := mgr.Exec(context.Background(), env.ID, types.ExecRequest{Command: "echo fast"}); err != nil {
 		t.Fatalf("Exec: %v", err)
 	}
-	h := rt.handles[env.ID]
+	h := rt.getHandle(env.ID)
 	if len(h.execs) != 1 || !h.execs[0].ReuseShell {
 		t.Fatalf("expected ReuseShell=true inherited from Config.DefaultReuseShell, got %+v", h.execs)
 	}
